@@ -65,7 +65,7 @@ class MainActivity : AppCompatActivity() {
             appPassword = binding.edtPass.text?.toString()?.trim().orEmpty()
                 .ifBlank { prefs.getString("nutstore_pass", "") ?: "" },
             archiveRel = binding.edtRoot.text?.toString()?.trim().orEmpty()
-                .ifBlank { prefs.getString("nutstore_root", "我的坚果云/工作归档") ?: "我的坚果云/工作归档" },
+                .ifBlank { prefs.getString("nutstore_root", "工作归档") ?: "工作归档" },
         )
 
     private fun localFavs(): MutableSet<String> =
@@ -101,7 +101,7 @@ class MainActivity : AppCompatActivity() {
         )
         binding.edtUser.setText(prefs.getString("nutstore_user", ""))
         binding.edtPass.setText(prefs.getString("nutstore_pass", ""))
-        binding.edtRoot.setText(prefs.getString("nutstore_root", "我的坚果云/工作归档"))
+        binding.edtRoot.setText(prefs.getString("nutstore_root", "工作归档"))
 
         adapter = EntryAdapter(
             onClick = { entry -> onEntryClick(entry) },
@@ -329,25 +329,30 @@ class MainActivity : AppCompatActivity() {
 
     private fun refreshCloudRoot() {
         val creds = nutstoreCreds()
-        binding.txtStatus.text = "正在登录坚果云并同步标签…"
+        binding.txtStatus.text = "正在登录坚果云并查找「工作归档」…"
         lifecycleScope.launch {
             try {
-                val (children, meta) = withContext(Dispatchers.IO) {
-                    NutstoreDavClient.ping(creds)
-                    val kids = NutstoreDavClient.listChildren(creds, "")
-                    val m = NutstoreDavClient.loadMetaIndex(creds)
-                    kids to m
+                val (resolved, children, meta) = withContext(Dispatchers.IO) {
+                    val path = NutstoreDavClient.resolveArchiveRel(creds)
+                    val fixed = creds.copy(archiveRel = path)
+                    val kids = NutstoreDavClient.listChildren(fixed, "")
+                    val m = NutstoreDavClient.loadMetaIndex(fixed)
+                    Triple(path, kids, m)
                 }
+                // 写回探测到的真实路径
+                val pathLabel = resolved.ifBlank { "（坚果云根）" }
+                prefs.edit().putString("nutstore_root", resolved).apply()
+                binding.edtRoot.setText(if (resolved.isEmpty()) "" else resolved)
                 cloudMeta = meta
                 cloudSearchFiles = emptyList()
                 rootProjects = children.filter { it.isFolder }.map { it.name }.sorted()
                 spineAdapter.submit(rootProjects, activeProject)
                 val tagHint = if (meta.isEmpty()) "无标签库" else "标签 ${meta.size}"
-                markConnected("坚果云 · ${creds.user} · $tagHint · 只读")
+                markConnected("坚果云 · $pathLabel · $tagHint · 只读")
                 applyFolderChildren(children)
                 Toast.makeText(
                     this@MainActivity,
-                    if (meta.isEmpty()) "已登录（暂无云端标签）" else "已登录，同步 ${meta.size} 条标签",
+                    if (meta.isEmpty()) "已登录（路径 $pathLabel）" else "已登录，同步 ${meta.size} 条标签",
                     Toast.LENGTH_SHORT,
                 ).show()
             } catch (e: Exception) {

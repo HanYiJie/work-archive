@@ -49,11 +49,86 @@ object NutstoreDavClient {
         .build()
 
     fun normalizeArchiveRel(raw: String): String =
-        raw.trim().trim('/').replace('\\', '/').ifBlank { "我的坚果云/工作归档" }
+        raw.trim().trim('/').replace('\\', '/').ifBlank { "工作归档" }
 
     fun archiveBaseUrl(creds: Creds): String {
         val rel = normalizeArchiveRel(creds.archiveRel)
-        return DAV_ROOT + encodePath(rel).trimEnd('/') + "/"
+        return if (rel.isEmpty()) DAV_ROOT
+        else DAV_ROOT + encodePath(rel).trimEnd('/') + "/"
+    }
+
+    /**
+     * 自动探测「工作归档」在 WebDAV 上的真实路径。
+     * 本地盘符上的「我的坚果云」不一定等于云端路径。
+     */
+    fun resolveArchiveRel(creds: Creds): String {
+        val preferred = normalizeArchiveRel(creds.archiveRel)
+        val candidates = linkedSetOf(
+            preferred,
+            "工作归档",
+            "我的坚果云/工作归档",
+            "Nutstore/工作归档",
+            "",
+        )
+        // 先试常见路径
+        for (cand in candidates) {
+            if (dirExists(creds, cand)) {
+                if (looksLikeArchive(creds, cand)) return cand
+            }
+        }
+        // 扫 dav 根：找名叫「工作归档」的夹，或本身就像归档根
+        val rootKids = try {
+            propfind(creds, DAV_ROOT, depth = "1", notFoundLabel = "坚果云根目录")
+        } catch (e: Exception) {
+            throw e
+        }
+        for (item in rootKids) {
+            if (!item.isDir) continue
+            val name = item.name.ifBlank { hrefFileName(item.href) }
+            if (name == "工作归档" && dirExists(creds, name)) return name
+            if (name == "我的坚果云" || name == "Nutstore") {
+                val nested = "$name/工作归档"
+                if (dirExists(creds, nested)) return nested
+            }
+        }
+        // 根目录本身就是归档（含 .archive 或常见项目夹）
+        if (looksLikeArchive(creds, "")) return ""
+
+        val tried = candidates.filter { it.isNotEmpty() }.joinToString("、")
+        throw IllegalStateException(
+            "找不到「工作归档」。已试：$tried。请在坚果云网页确认该文件夹已同步，或把路径改成云端真实目录名。",
+        )
+    }
+
+    private fun dirExists(creds: Creds, rel: String): Boolean {
+        val url = if (rel.isBlank()) DAV_ROOT
+        else DAV_ROOT + encodePath(rel.trim('/')) + "/"
+        return try {
+            propfind(creds, url, depth = "0", notFoundLabel = rel.ifBlank { "/" })
+            true
+        } catch (e: IllegalStateException) {
+            if (e.message?.contains("找不到") == true) false else throw e
+        }
+    }
+
+    /** 像归档根：有 .archive，或同时有「项目式」子夹。 */
+    private fun looksLikeArchive(creds: Creds, rel: String): Boolean {
+        val url = if (rel.isBlank()) DAV_ROOT
+        else DAV_ROOT + encodePath(rel.trim('/')) + "/"
+        val kids = try {
+            propfind(creds, url, depth = "1", notFoundLabel = rel.ifBlank { "/" })
+        } catch (_: Exception) {
+            return false
+        }
+        var hasArchive = false
+        var folderCount = 0
+        for (item in kids) {
+            if (samePath(item.href, url)) continue
+            val name = item.name.ifBlank { hrefFileName(item.href) }
+            if (name == ".archive") hasArchive = true
+            if (item.isDir && !name.startsWith(".")) folderCount++
+        }
+        return hasArchive || folderCount > 0
     }
 
     private val skipNames = setOf(".archive", ".jianguoyun", ".trash", "@eaDir", "__MACOSX", ".DS_Store")
@@ -237,10 +312,20 @@ object NutstoreDavClient {
 
     /** 探测归档目录是否存在；失败抛异常。 */
     fun ping(creds: Creds) {
-        propfind(creds, archiveBaseUrl(creds), depth = "0")
+        propfind(
+            creds,
+            archiveBaseUrl(creds),
+            depth = "0",
+            notFoundLabel = normalizeArchiveRel(creds.archiveRel).ifBlank { "（坚果云根）" },
+        )
     }
 
-    private fun propfind(creds: Creds, url: String, depth: String): List<DavEntry> {
+    private fun propfind(
+        creds: Creds,
+        url: String,
+        depth: String,
+        notFoundLabel: String? = null,
+    ): List<DavEntry> {
         val xml = """
             <?xml version="1.0" encoding="utf-8"?>
             <d:propfind xmlns:d="DAV:">
@@ -266,7 +351,7 @@ object NutstoreDavClient {
                     "账号或应用密码不对（${resp.code}）。请在坚果云网页「安全选项」生成应用密码。",
                 )
                 404 -> throw IllegalStateException(
-                    "找不到目录：${normalizeArchiveRel(creds.archiveRel)}。请确认云端已有「工作归档」。",
+                    "找不到目录：${notFoundLabel ?: url}。请确认云端路径。",
                 )
             }
             if (resp.code !in 200..299 && resp.code != 207) {

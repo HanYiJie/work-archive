@@ -9,7 +9,7 @@
     <string name="server_hint">电脑 IP，如 192.168.3.45</string>
     <string name="nutstore_user_hint">坚果云账号（邮箱）</string>
     <string name="nutstore_pass_hint">应用密码（网页·安全选项·添加应用密码）</string>
-    <string name="nutstore_root_hint">云端路径，默认 我的坚果云/工作归档</string>
+    <string name="nutstore_root_hint">云端路径，可填 工作归档（登录会自动探测）</string>
     <string name="btn_connect_cloud">登录坚果云</string>
     <string name="btn_connect_lan">连接电脑</string>
     <string name="btn_scan_lan">扫描同 WiFi</string>
