@@ -268,7 +268,15 @@ class ArchiveStore:
         keep = dest / FOLDER_KEEP
         if not keep.exists():
             keep.write_text("", encoding="utf-8")
-        return self.rel_of(dest)
+        rel = self.rel_of(dest)
+        # 新建子夹时带上母夹标签（写入本夹 meta，界面立刻能看到）
+        parent_tags = self.inherited_tags(rel)
+        if parent_tags:
+            m = self.load_meta(rel)
+            m.path = rel
+            m.tags = self.merge_tag_lists(parent_tags, list(m.tags))
+            self.save_meta(m)
+        return rel
 
     def list_folders(self) -> list[str]:
         """列出项目下全部文件夹（含空夹、年份夹）。
@@ -925,8 +933,20 @@ class ArchiveStore:
                 out[pref] = list(tags)
         return out
 
+    def _merge_tags_into_meta(self, rel: str, tags: list[str]) -> bool:
+        """把 tags 合并进路径对应 meta；有变化则保存并返回 True。"""
+        fm = self.load_meta(rel)
+        before = list(fm.tags)
+        merged = self.merge_tag_lists(before, tags)
+        if merged == before:
+            return False
+        fm.path = rel.replace("\\", "/").strip("/")
+        fm.tags = merged
+        self.save_meta(fm)
+        return True
+
     def set_folder_tags(self, prefix: str, tags: list[str], sync: bool = True) -> dict:
-        """给文件夹打标签；sync=True 时把「母夹标签∪本夹标签」合并到夹下全部文件。"""
+        """给文件夹打标签；sync=True 时把「母夹∪本夹」合并到下级文件夹和全部文件。"""
         prefix = prefix.replace("\\", "/").strip("/")
         if not prefix or prefix.startswith(".archive"):
             raise ValueError("非法文件夹路径")
@@ -943,44 +963,67 @@ class ArchiveStore:
         meta.tags = clean
         self.save_meta(meta)
 
-        # 同步到文件：带上各级母夹标签（如 西三盘区 同步时带上 西井）
+        # 同步：带上各级母夹标签（如给西三盘区打「西三」时，文件/子夹也带上「西井」）
         to_sync = self.merge_tag_lists(self.inherited_tags(prefix), clean)
 
-        synced = 0
+        synced_files = 0
+        synced_folders = 0
         errors: list[str] = []
         if sync and to_sync:
+            # 下级文件夹也带上
+            for pref in self.list_folders():
+                if pref == prefix or not pref.startswith(prefix + "/"):
+                    continue
+                try:
+                    if self._merge_tags_into_meta(pref, to_sync):
+                        synced_folders += 1
+                except Exception as exc:
+                    errors.append(f"{pref}: {exc}")
+            # 下级文件
             for e in self.entries_under(prefix):
                 try:
-                    fm = self.load_meta(e.path)
-                    before = list(fm.tags)
-                    for t in to_sync:
-                        if t not in fm.tags:
-                            fm.tags.append(t)
-                    if fm.tags != before:
-                        self.save_meta(fm)
-                        synced += 1
+                    if self._merge_tags_into_meta(e.path, to_sync):
+                        synced_files += 1
                 except Exception as exc:
                     errors.append(f"{e.path}: {exc}")
         elif sync and not to_sync:
-            # 清空夹标签时不同步删文件标签，避免误伤
+            # 清空夹标签时不同步删，避免误伤
             pass
 
         return {
             "prefix": prefix,
             "tags": clean,
             "effective_tags": to_sync,
-            "synced": synced,
+            "synced": synced_files + synced_folders,
+            "synced_files": synced_files,
+            "synced_folders": synced_folders,
             "file_count": len(self.entries_under(prefix)),
             "errors": errors,
         }
 
     def backfill_inherited_file_tags(self, prefix: str = "") -> dict:
-        """把母夹标签补写进已有文件 meta（手机云端也能读到）。"""
+        """把母夹标签补写进下级文件夹 + 文件 meta（界面与手机云端都能看到）。"""
         prefix = prefix.replace("\\", "/").strip("/")
-        synced = 0
+        synced_files = 0
+        synced_folders = 0
         errors: list[str] = []
+
+        for pref in self.list_folders():
+            if prefix and pref != prefix and not pref.startswith(prefix + "/"):
+                continue
+            try:
+                own = self.own_folder_tags(pref)
+                merged = self.effective_tags(pref, own=own)
+                if merged != own:
+                    m = self.load_meta(pref)
+                    m.path = pref
+                    m.tags = merged
+                    self.save_meta(m)
+                    synced_folders += 1
+            except Exception as exc:
+                errors.append(f"{pref}: {exc}")
+
         entries = self.entries_under(prefix) if prefix else self.scan()
-        # scan() 已含继承展示用 tags；写盘要以文件自身 meta + inherited 为准
         for e in entries:
             try:
                 fm = self.load_meta(e.path)
@@ -989,10 +1032,16 @@ class ArchiveStore:
                 if merged != before:
                     fm.tags = merged
                     self.save_meta(fm)
-                    synced += 1
+                    synced_files += 1
             except Exception as exc:
                 errors.append(f"{e.path}: {exc}")
-        return {"synced": synced, "errors": errors, "prefix": prefix}
+        return {
+            "synced": synced_files + synced_folders,
+            "synced_files": synced_files,
+            "synced_folders": synced_folders,
+            "errors": errors,
+            "prefix": prefix,
+        }
 
     def delete_folder(self, prefix: str) -> dict:
         """删除某相对目录下全部归档文件（含空夹占位 .keep）。"""
