@@ -411,7 +411,18 @@ def api_upload():
     if not imported:
         return jsonify({"ok": False, "error": "没有可保存的文件", "failed": errors}), 400
     invalidate_scan_cache()
-    return jsonify({"ok": True, "paths": imported, "count": len(imported), "failed": errors})
+    suggestions = []
+    try:
+        suggestions = store.suggest_declination_tags(imported)
+    except Exception:
+        suggestions = []
+    return jsonify({
+        "ok": True,
+        "paths": imported,
+        "count": len(imported),
+        "failed": errors,
+        "declination_suggestions": suggestions,
+    })
 
 
 @app.post("/api/open_root")
@@ -575,6 +586,46 @@ def api_meta():
     return jsonify({"ok": True, "meta": {
         "path": meta.path, "tags": meta.tags, "note": meta.note, "favorite": meta.favorite
     }})
+
+
+@app.post("/api/scan/declination")
+def api_scan_declination():
+    """扫描「导入模版文件」下文件前5行是否含磁偏角，仅推荐、不写入。"""
+    store, err = store_or_error()
+    if err:
+        return err
+    data = request.get_json(force=True, silent=True) or {}
+    paths = data.get("paths") or []
+    if isinstance(paths, str):
+        paths = [paths]
+    try:
+        suggestions = store.suggest_declination_tags([str(p) for p in paths])
+    except Exception as exc:
+        return jsonify({"ok": False, "error": str(exc)}), 400
+    return jsonify({"ok": True, "suggestions": suggestions, "count": len(suggestions)})
+
+
+@app.post("/api/meta/batch_add_tag")
+def api_meta_batch_add_tag():
+    """用户确认后，给多文件追加同一标签。"""
+    store, err = store_or_error()
+    if err:
+        return err
+    data = request.get_json(force=True, silent=True) or {}
+    paths = data.get("paths") or []
+    tag = str(data.get("tag") or "").strip()
+    if not tag:
+        return jsonify({"ok": False, "error": "缺少标签"}), 400
+    if isinstance(paths, str):
+        paths = [paths]
+    try:
+        result = store.add_tag_to_paths([str(p) for p in paths], tag)
+    except ValueError as exc:
+        return jsonify({"ok": False, "error": str(exc)}), 400
+    except Exception as exc:
+        return jsonify({"ok": False, "error": str(exc)}), 400
+    invalidate_scan_cache()
+    return jsonify({"ok": True, **result})
 
 
 @app.post("/api/open")
@@ -918,6 +969,14 @@ def api_import():
                         message="没有可导入的文件（可能是空文件夹）",
                     )
                 else:
+                    suggestions = []
+                    try:
+                        suggestions = store.suggest_declination_tags(imported)
+                    except Exception:
+                        suggestions = []
+                    msg = f"完成，共导入 {len(imported)} 个文件"
+                    if suggestions:
+                        msg += f"；发现 {len(suggestions)} 个含磁偏角，待你确认是否打标签"
                     _set_job(
                         job_id,
                         status="done",
@@ -925,7 +984,9 @@ def api_import():
                         done=len(imported),
                         total=max(total_hint, len(imported)),
                         failed=errors,
-                        message=f"完成，共导入 {len(imported)} 个文件",
+                        paths=imported,
+                        declination_suggestions=suggestions,
+                        message=msg,
                     )
             except Exception as exc:
                 _set_job(job_id, status="error", message=str(exc), failed=errors + [str(exc)])
@@ -939,7 +1000,7 @@ def api_import():
     for src in resolved:
         try:
             if src.is_file():
-                imported.append(store.import_file(src, project, year))
+                imported.append(store.import_file(src, project, year, under=under))
             else:
                 errors.append(str(src))
         except Exception as exc:
@@ -948,6 +1009,11 @@ def api_import():
         detail = "；".join(errors[:3]) if errors else "未选择路径"
         return jsonify({"ok": False, "error": f"没有可导入的文件。{detail}"}), 400
     invalidate_scan_cache()
+    suggestions = []
+    try:
+        suggestions = store.suggest_declination_tags(imported)
+    except Exception:
+        suggestions = []
     return jsonify({
         "ok": True,
         "async": False,
@@ -955,6 +1021,7 @@ def api_import():
         "count": len(imported),
         "failed": errors,
         "path": imported[0] if imported else "",
+        "declination_suggestions": suggestions,
     })
 
 

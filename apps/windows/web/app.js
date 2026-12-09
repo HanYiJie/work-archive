@@ -1339,10 +1339,59 @@ function setProgress(ratio) {
   bar.style.width = Math.max(0, Math.min(100, Math.round(ratio * 100))) + "%";
 }
 
+let pendingDeclSuggestions = [];
+
+function showDeclSuggestDialog(suggestions) {
+  const list = suggestions || [];
+  if (!list.length) return;
+  pendingDeclSuggestions = list;
+  const box = $("declSuggestList");
+  $("declSuggestDesc").textContent =
+    `在「导入模版文件」下检出 ${list.length} 个文件前 5 行含磁偏角。确认后才会添加标签，跳过则不改。`;
+  box.innerHTML = list
+    .map((s) => {
+      const decl =
+        s.decl != null && String(s.decl).trim() !== ""
+          ? `磁偏角值：${escapeHtml(String(s.decl))}`
+          : "含「磁偏角」字段";
+      const note = s.note ? ` · ${escapeHtml(s.note)}` : "";
+      return `<div class="org-row"><b>${escapeHtml(s.name || s.path)}</b><span class="meta">${decl}${note}</span><div class="meta">${escapeHtml(s.path)}</div></div>`;
+    })
+    .join("");
+  $("declSuggestDlg").showModal();
+}
+
+async function applyDeclSuggestions() {
+  const list = pendingDeclSuggestions || [];
+  if (!list.length) {
+    $("declSuggestDlg").close();
+    return;
+  }
+  $("btnDeclApply").disabled = true;
+  try {
+    const data = await api("/api/meta/batch_add_tag", {
+      method: "POST",
+      body: JSON.stringify({
+        tag: "磁偏角",
+        paths: list.map((s) => s.path),
+      }),
+    });
+    pendingDeclSuggestions = [];
+    $("declSuggestDlg").close();
+    setStatus(`已为 ${data.count || 0} 个文件添加「磁偏角」标签`);
+    await reloadIndex(true);
+  } catch (err) {
+    setStatus(err.message || String(err));
+  } finally {
+    $("btnDeclApply").disabled = false;
+  }
+}
+
 async function uploadBrowserFilesChunked(files, project, year, under = "") {
   const chunkSize = 25;
   let total = 0;
   let failed = 0;
+  const suggestions = [];
   for (let i = 0; i < files.length; i += chunkSize) {
     const slice = files.slice(i, i + chunkSize);
     const fd = new FormData();
@@ -1362,10 +1411,13 @@ async function uploadBrowserFilesChunked(files, project, year, under = "") {
     if (!data.ok) throw new Error(data.error || "上传失败");
     total += data.count || (data.paths || []).length;
     failed += (data.failed || []).length;
+    if (Array.isArray(data.declination_suggestions)) {
+      suggestions.push(...data.declination_suggestions);
+    }
     setProgress((i + slice.length) / files.length);
     setStatus(`上传中… ${Math.min(i + slice.length, files.length)} / ${files.length}`);
   }
-  return { count: total, failed };
+  return { count: total, failed, declination_suggestions: suggestions };
 }
 
 async function pollImportJob(jobId) {
@@ -1379,7 +1431,12 @@ async function pollImportJob(jobId) {
     else setProgress(null);
     setStatus(job.message || `导入中… ${done}/${total}`);
     if (job.status === "done") {
-      return { count: job.count || done, failed: (job.failed || []).length };
+      return {
+        count: job.count || done,
+        failed: (job.failed || []).length,
+        declination_suggestions: job.declination_suggestions || [],
+        paths: job.paths || [],
+      };
     }
     if (job.status === "error") {
       throw new Error(job.message || "导入失败");
@@ -1415,10 +1472,12 @@ async function doImport() {
   try {
     let n = 0;
     let failed = 0;
+    const suggestions = [];
     if (hasBrowser) {
       const data = await uploadBrowserFilesChunked(pendingBrowserFiles, project, year, under);
       n += data.count || 0;
       failed += data.failed || 0;
+      if (data.declination_suggestions) suggestions.push(...data.declination_suggestions);
       pendingBrowserFiles = [];
       $("fileInput").value = "";
       $("folderInput").value = "";
@@ -1433,9 +1492,11 @@ async function doImport() {
         const result = await pollImportJob(data.job);
         n += result.count || 0;
         failed += result.failed || 0;
+        if (result.declination_suggestions) suggestions.push(...result.declination_suggestions);
       } else {
         n += data.count || (data.paths || []).length;
         failed += (data.failed || []).length;
+        if (data.declination_suggestions) suggestions.push(...data.declination_suggestions);
       }
       pendingPaths = [];
       $("importPath").value = "";
@@ -1452,6 +1513,14 @@ async function doImport() {
     importUnder = "";
     updateNewFolderBtn();
     await reloadIndex(true);
+    const uniq = [];
+    const seen = new Set();
+    for (const s of suggestions) {
+      if (!s?.path || seen.has(s.path)) continue;
+      seen.add(s.path);
+      uniq.push(s);
+    }
+    if (uniq.length) showDeclSuggestDialog(uniq);
   } catch (err) {
     const msg = String(err.message || err);
     if (/Failed to fetch|NetworkError|fetch/i.test(msg)) {
@@ -1603,6 +1672,12 @@ $("btnImportToggle").addEventListener("click", () => openImportPanel());
 $("btnOrganize").addEventListener("click", () => openOrganize().catch((e) => setStatus(e.message)));
 $("btnOrgCancel").addEventListener("click", () => $("orgDlg").close());
 $("btnOrgApply").addEventListener("click", () => applyOrganize().catch((e) => setStatus(e.message)));
+$("btnDeclSkip").addEventListener("click", () => {
+  pendingDeclSuggestions = [];
+  $("declSuggestDlg").close();
+  setStatus("已跳过磁偏角标签推荐");
+});
+$("btnDeclApply").addEventListener("click", () => applyDeclSuggestions().catch((e) => setStatus(e.message)));
 $("btnOpenRoot").addEventListener("click", () =>
   api("/api/open_root", { method: "POST", body: "{}" }).catch((e) => setStatus(e.message)),
 );

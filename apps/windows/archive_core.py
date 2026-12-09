@@ -13,6 +13,9 @@ from typing import Iterable
 
 SKIP_DIR_NAMES = {".archive", ".jianguoyun", ".trash", "@eaDir", ".DS_Store"}
 FOLDER_KEEP = ".keep"  # 空文件夹占位，不出现在文件列表
+TEMPLATE_FOLDER_NAME = "导入模版文件"  # 其下导入的文件会扫描磁偏角并推荐标签
+DECLINATION_TAG = "磁偏角"
+DECLINATION_SCAN_ROWS = 5  # 只看文件前 N 行
 DOC_EXTS = {
     ".pdf", ".doc", ".docx", ".xls", ".xlsx", ".ppt", ".pptx",
     ".txt", ".md", ".csv", ".rtf", ".odt", ".ods", ".odp",
@@ -449,8 +452,16 @@ class ArchiveStore:
         dest = self._unique_dest(dest)
         dest.write_bytes(data)
         rel = self.rel_of(dest)
-        if not self._meta_path(rel).exists():
-            self.save_meta(Meta.empty(rel))
+        self._ensure_meta_with_inherited_tags(rel)
+        # 浏览器上传可能顺带建出中间夹，一并带上母夹标签
+        for pref in self.ancestor_prefixes(rel):
+            try:
+                own = self.own_folder_tags(pref)
+                need = self.effective_tags(pref, own=own)
+                if need and need != own:
+                    self._merge_tags_into_meta(pref, need)
+            except Exception:
+                pass
         return rel
 
     def import_file(self, src: Path, project: str, year: str | None = None, under: str = "") -> str:
@@ -462,8 +473,7 @@ class ArchiveStore:
         dest = self._unique_dest(dest_dir / src.name)
         shutil.copy2(src, dest)
         rel = self.rel_of(dest)
-        if not self._meta_path(rel).exists():
-            self.save_meta(Meta.empty(rel))
+        self._ensure_meta_with_inherited_tags(rel)
         return rel
 
     def count_importable_files(self, src_dir: Path) -> int:
@@ -541,6 +551,11 @@ class ArchiveStore:
                 done += 1
                 if on_progress:
                     on_progress(done, total, name)
+        # 导入新建的夹/文件立刻带上母夹标签（与「新建子夹」一致）
+        try:
+            self.backfill_inherited_file_tags(self.rel_of(nest_base))
+        except Exception:
+            pass
         return imported
 
     def delete_entry(self, rel: str) -> None:
@@ -894,6 +909,17 @@ class ArchiveStore:
             return []
         return ["/".join(parts[:i]) for i in range(1, len(parts))]
 
+    def _ensure_meta_with_inherited_tags(self, rel: str) -> None:
+        """新建文件/夹 meta 时立刻合并母夹标签，避免导入后空白。"""
+        rel = str(rel).replace("\\", "/").strip("/")
+        if not rel:
+            return
+        fm = self.load_meta(rel)
+        need = self.effective_tags(rel, own=list(fm.tags))
+        fm.path = rel
+        fm.tags = need
+        self.save_meta(fm)
+
     def own_folder_tags(self, prefix: str) -> list[str]:
         pref = str(prefix).replace("\\", "/").strip("/")
         if not pref:
@@ -1045,6 +1071,222 @@ class ArchiveStore:
             "synced_folders": synced_folders,
             "errors": errors,
             "prefix": prefix,
+        }
+
+    @staticmethod
+    def is_under_template_folder(rel: str) -> bool:
+        parts = [p for p in str(rel).replace("\\", "/").strip("/").split("/") if p]
+        return TEMPLATE_FOLDER_NAME in parts
+
+    @staticmethod
+    def _decode_bytes(data: bytes) -> str:
+        for enc in ("utf-8-sig", "utf-8", "gbk", "gb2312"):
+            try:
+                return data.decode(enc)
+            except Exception:
+                pass
+        return data.decode("latin-1", errors="ignore")
+
+    @staticmethod
+    def _col_shift(col: str, delta: int) -> str:
+        n = 0
+        for ch in col:
+            n = n * 26 + (ord(ch) - 64)
+        n += delta
+        s = ""
+        while n:
+            n, r = divmod(n - 1, 26)
+            s = chr(65 + r) + s
+        return s
+
+    def detect_declination(self, path: Path) -> dict | None:
+        """若文件前 DECLINATION_SCAN_ROWS 行出现「磁偏角」，返回 {decl, note}；否则 None。"""
+        if not path.is_file():
+            return None
+        suf = path.suffix.lower()
+        max_row = DECLINATION_SCAN_ROWS
+        try:
+            if suf == ".csv":
+                text = self._decode_bytes(path.read_bytes()[:800_000])
+                import csv
+                import io
+
+                rows = list(csv.reader(io.StringIO(text)))[:max_row]
+                if not rows:
+                    return None
+                found = None
+                for ri, row in enumerate(rows):
+                    for ci, cell in enumerate(row):
+                        if DECLINATION_TAG in str(cell):
+                            found = (ri, ci)
+                            break
+                    if found:
+                        break
+                if not found:
+                    return None
+                ri, ci = found
+                if ri == 0:
+                    vals = []
+                    for r in rows[1:]:
+                        if ci < len(r) and str(r[ci]).strip():
+                            vals.append(str(r[ci]).strip())
+                    uniq = list(dict.fromkeys(vals))
+                    return {
+                        "decl": uniq[0] if len(uniq) == 1 else (";".join(uniq[:6]) if uniq else None),
+                        "note": f"前{max_row}行含列「磁偏角」",
+                    }
+                row = rows[ri]
+                for k in range(ci + 1, min(ci + 6, len(row))):
+                    if re.match(r"^[-+]?\d+(\.\d+)?$", str(row[k]).strip()):
+                        return {"decl": str(row[k]).strip(), "note": f"行{ri + 1}"}
+                return {"decl": None, "note": f"行{ri + 1}含「磁偏角」"}
+
+            if suf in {".xlsx", ".xlsm"}:
+                import zipfile
+
+                with zipfile.ZipFile(path) as z:
+                    shared: list[str] = []
+                    if "xl/sharedStrings.xml" in z.namelist():
+                        xml = z.read("xl/sharedStrings.xml").decode("utf-8", "ignore")
+                        shared = re.findall(r"<t[^>]*>(.*?)</t>", xml, flags=re.S)
+                    for name in sorted(
+                        n
+                        for n in z.namelist()
+                        if n.startswith("xl/worksheets/") and n.endswith(".xml")
+                    ):
+                        xml = z.read(name).decode("utf-8", "ignore")
+                        grid: dict[tuple[int, str], str] = {}
+                        for m in re.finditer(
+                            r'<c r="([A-Z]+)(\d+)"([^/]*?)(?:/>|>(.*?)</c>)',
+                            xml,
+                            flags=re.S,
+                        ):
+                            col, row, attrs, body = (
+                                m.group(1),
+                                int(m.group(2)),
+                                m.group(3),
+                                m.group(4) or "",
+                            )
+                            if row > max_row:
+                                continue
+                            if 't="s"' in attrs:
+                                vm = re.search(r"<v>(\d+)</v>", body)
+                                val = shared[int(vm.group(1))] if vm else ""
+                            else:
+                                vm = re.search(r"<v>(.*?)</v>", body)
+                                val = vm.group(1) if vm else ""
+                            grid[(row, col)] = val
+                        for (row, col), val in grid.items():
+                            if DECLINATION_TAG not in str(val):
+                                continue
+                            for d in range(1, 8):
+                                v = grid.get((row, self._col_shift(col, d)), "")
+                                if re.match(r"^[-+]?\d+(\.\d+)?$", str(v).strip()):
+                                    return {
+                                        "decl": str(v).strip(),
+                                        "note": f"前{max_row}行 {col}{row}",
+                                    }
+                            vals = []
+                            for r in range(row + 1, max_row + 1):
+                                v = grid.get((r, col), "")
+                                if re.match(r"^[-+]?\d+(\.\d+)?$", str(v).strip()):
+                                    vals.append(str(v).strip())
+                            if vals:
+                                uniq = list(dict.fromkeys(vals))
+                                return {
+                                    "decl": ";".join(uniq[:6]),
+                                    "note": f"前{max_row}行 列{col}",
+                                }
+                            return {
+                                "decl": None,
+                                "note": f"前{max_row}行见{col}{row}",
+                            }
+                return None
+
+            if suf in {".txt", ".tsv", ".dat", ".log", ".md"}:
+                text = self._decode_bytes(path.read_bytes()[:200_000])
+                for i, line in enumerate(text.splitlines()[:max_row]):
+                    if DECLINATION_TAG not in line:
+                        continue
+                    m = re.search(
+                        rf"{re.escape(DECLINATION_TAG)}\s*[：:=]?\s*([-+]?\d+(?:\.\d+)?)",
+                        line,
+                    )
+                    if m:
+                        return {"decl": m.group(1), "note": f"行{i + 1}"}
+                    return {"decl": None, "note": f"行{i + 1}"}
+        except Exception:
+            return None
+        return None
+
+    def suggest_declination_tags(self, rels: list[str]) -> list[dict]:
+        """「导入模版文件」下、前5行含磁偏角、且尚未打该标签的文件 → 推荐列表（不写入）。"""
+        out: list[dict] = []
+        seen: set[str] = set()
+        for raw in rels or []:
+            rel = str(raw).replace("\\", "/").strip("/")
+            if not rel or rel in seen:
+                continue
+            seen.add(rel)
+            if not self.is_under_template_folder(rel):
+                continue
+            try:
+                path = self.absolute(rel)
+            except ValueError:
+                continue
+            if not path.is_file():
+                continue
+            hit = self.detect_declination(path)
+            if not hit:
+                continue
+            own = [str(t).strip() for t in self.load_meta(rel).tags if str(t).strip()]
+            if DECLINATION_TAG in own:
+                continue
+            out.append(
+                {
+                    "path": rel,
+                    "name": Path(rel).name,
+                    "tag": DECLINATION_TAG,
+                    "decl": hit.get("decl"),
+                    "note": hit.get("note") or "",
+                }
+            )
+        return out
+
+    def add_tag_to_paths(self, rels: list[str], tag: str) -> dict:
+        """给若干文件合并追加标签（不删原有标签）。"""
+        tag = str(tag or "").strip()
+        if not tag:
+            raise ValueError("标签为空")
+        updated: list[str] = []
+        skipped: list[str] = []
+        errors: list[str] = []
+        for raw in rels or []:
+            rel = str(raw).replace("\\", "/").strip("/")
+            if not rel:
+                continue
+            try:
+                path = self.absolute(rel)
+                if not path.exists() or not path.is_file():
+                    errors.append(f"{rel}: 不存在")
+                    continue
+                m = self.load_meta(rel)
+                before = list(m.tags)
+                if tag in before:
+                    skipped.append(rel)
+                    continue
+                m.path = rel
+                m.tags = self.merge_tag_lists(before, [tag])
+                self.save_meta(m)
+                updated.append(rel)
+            except Exception as exc:
+                errors.append(f"{rel}: {exc}")
+        return {
+            "tag": tag,
+            "updated": updated,
+            "skipped": skipped,
+            "errors": errors,
+            "count": len(updated),
         }
 
     def delete_folder(self, prefix: str) -> dict:
