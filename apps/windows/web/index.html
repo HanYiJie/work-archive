@@ -119,8 +119,12 @@
   <dialog id="editDlg">
     <form method="dialog" id="editForm" class="card dlg" novalidate>
       <h3 id="editTitle">编辑</h3>
-      <label>标签（逗号分隔）</label>
-      <input id="editTags" type="text" />
+      <label>标签</label>
+      <div class="tag-editor" id="editTagEditor" data-for="editTags">
+        <div class="tag-editor-chips" id="editTagChips"></div>
+        <input id="editTagDraft" type="text" class="tag-editor-input" placeholder="输入后回车添加" autocomplete="off" />
+      </div>
+      <input id="editTags" type="hidden" />
       <label>备注</label>
       <textarea id="editNote" rows="4"></textarea>
       <label class="check"><input id="editFav" type="checkbox" /> 收藏</label>
@@ -176,8 +180,12 @@
     <form method="dialog" id="folderTagForm" class="card dlg" novalidate>
       <h3 id="folderTagTitle">文件夹标签</h3>
       <p class="panel-desc" id="folderTagDesc">标签会同步加到这个夹下面的全部文件。</p>
-      <label>标签（逗号分隔）</label>
-      <input id="folderTagInput" type="text" placeholder="例如：钻孔, 轨迹, 西井" maxlength="200" />
+      <label>标签</label>
+      <div class="tag-editor" id="folderTagEditor" data-for="folderTagInput">
+        <div class="tag-editor-chips" id="folderTagChips"></div>
+        <input id="folderTagDraft" type="text" class="tag-editor-input" placeholder="输入后回车添加，如 西井" autocomplete="off" />
+      </div>
+      <input id="folderTagInput" type="hidden" />
       <div class="row end">
         <button type="button" class="ghost" data-close-dlg="folderTagDlg">取消</button>
         <button id="btnFolderTagSave" value="default" type="submit">保存并同步</button>

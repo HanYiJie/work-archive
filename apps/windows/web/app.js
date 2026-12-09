@@ -21,6 +21,107 @@ function setStatus(msg) {
   $("status").textContent = msg;
 }
 
+/** 芯片标签编辑器：回车/逗号添加，点 × 删除，避免手写分隔符出错 */
+const tagEditors = {};
+
+function parseTagTokens(raw) {
+  return String(raw || "")
+    .split(/[,，;；\n\t]+/)
+    .map((s) => s.trim())
+    .filter(Boolean);
+}
+
+function createTagEditor({ chipsId, draftId, hiddenId }) {
+  const chipsEl = $(chipsId);
+  const draftEl = $(draftId);
+  const hiddenEl = $(hiddenId);
+  const box = chipsEl?.closest(".tag-editor");
+  let tags = [];
+
+  function syncHidden() {
+    if (hiddenEl) hiddenEl.value = tags.join("\u0001"); // 内部用不可见分隔，提交时走 getTags()
+  }
+
+  function render() {
+    if (!chipsEl) return;
+    chipsEl.innerHTML = tags
+      .map(
+        (t, i) =>
+          `<span class="tag">${escapeHtml(t)}<button type="button" data-tag-i="${i}" aria-label="删除">×</button></span>`,
+      )
+      .join("");
+    syncHidden();
+  }
+
+  function addMany(list) {
+    for (const t of list) {
+      if (!t || tags.includes(t)) continue;
+      tags.push(t);
+    }
+    render();
+  }
+
+  function setTags(list) {
+    tags = [];
+    addMany(list || []);
+  }
+
+  function getTags() {
+    return [...tags];
+  }
+
+  function commitDraft() {
+    const parts = parseTagTokens(draftEl.value);
+    draftEl.value = "";
+    if (parts.length) addMany(parts);
+  }
+
+  chipsEl?.addEventListener("click", (ev) => {
+    const btn = ev.target.closest("[data-tag-i]");
+    if (!btn) return;
+    const i = Number(btn.dataset.tagI);
+    if (Number.isInteger(i)) {
+      tags.splice(i, 1);
+      render();
+    }
+  });
+
+  draftEl?.addEventListener("keydown", (ev) => {
+    if (ev.key === "Enter" || ev.key === "," || ev.key === "，" || ev.key === ";" || ev.key === "；") {
+      ev.preventDefault();
+      commitDraft();
+    } else if (ev.key === "Backspace" && !draftEl.value && tags.length) {
+      tags.pop();
+      render();
+    }
+  });
+
+  draftEl?.addEventListener("blur", () => commitDraft());
+
+  box?.addEventListener("click", (ev) => {
+    if (ev.target === box || ev.target === chipsEl) draftEl?.focus();
+  });
+
+  return { setTags, getTags, render };
+}
+
+function ensureTagEditors() {
+  if (!tagEditors.file) {
+    tagEditors.file = createTagEditor({
+      chipsId: "editTagChips",
+      draftId: "editTagDraft",
+      hiddenId: "editTags",
+    });
+  }
+  if (!tagEditors.folder) {
+    tagEditors.folder = createTagEditor({
+      chipsId: "folderTagChips",
+      draftId: "folderTagDraft",
+      hiddenId: "folderTagInput",
+    });
+  }
+}
+
 function fmtSize(n) {
   if (n < 1024) return n + " B";
   if (n < 1024 * 1024) return (n / 1024).toFixed(1) + " KB";
@@ -870,17 +971,14 @@ async function reloadIndex(force = false) {
 
 function openFolderTagsDlg(key, title) {
   if (!key) return;
+  ensureTagEditors();
   folderTagKey = key;
   $("folderTagTitle").textContent = `标签 · ${title || key.split("/").pop() || key}`;
   $("folderTagDesc").textContent =
-    `给「${title || key}」打本夹标签；保存后会连同母夹标签一起同步到下级文件夹和全部文件。`;
-  // 编辑框显示当前夹上的标签（已含曾同步进来的母夹标签）
-  $("folderTagInput").value = (allFolderTagsOwn[key] || allFolderTags[key] || []).join(", ");
+    `给「${title || key}」打标签（回车添加）。保存后会连同母夹标签同步到下级文件夹和文件。`;
+  tagEditors.folder.setTags(allFolderTagsOwn[key] || allFolderTags[key] || []);
   $("folderTagDlg").showModal();
-  setTimeout(() => {
-    $("folderTagInput").focus();
-    $("folderTagInput").select();
-  }, 30);
+  setTimeout(() => $("folderTagDraft")?.focus(), 30);
 }
 
 async function submitFolderTags(ev) {
@@ -891,11 +989,11 @@ async function submitFolderTags(ev) {
     setStatus("未选择文件夹");
     return;
   }
-  const tags = $("folderTagInput").value
-    .split(/[,，]/)
-    .map((t) => t.trim())
-    .filter(Boolean);
-  setStatus(`正在保存标签并同步到夹内文件…`);
+  ensureTagEditors();
+  // 提交前把草稿框里未回车的也收进去
+  $("folderTagDraft")?.dispatchEvent(new Event("blur"));
+  const tags = tagEditors.folder.getTags();
+  setStatus(`正在保存标签并同步到下级文件夹和文件…`);
   $("btnFolderTagSave").disabled = true;
   try {
     const data = await api("/api/folder/tags", {
@@ -1012,13 +1110,15 @@ async function handleFileAct(act, path) {
     await api("/api/meta", { method: "POST", body: JSON.stringify({ path, favorite: makeFav }) });
     await reloadIndex(true);
   } else if (act === "edit") {
+    ensureTagEditors();
     editingPath = path;
     $("editTitle").textContent = path;
     const entry = allEntries.find((e) => e.path === path) || {};
-    $("editTags").value = (entry.tags || []).join(", ");
+    tagEditors.file.setTags(entry.tags || []);
     $("editNote").value = entry.note || "";
     $("editFav").checked = !!entry.favorite;
     $("editDlg").showModal();
+    setTimeout(() => $("editTagDraft")?.focus(), 30);
   } else if (act === "del") {
     const entry = allEntries.find((e) => e.path === path);
     const name = entry?.name || path;
@@ -1209,10 +1309,9 @@ async function applyOrganize() {
 async function saveMeta(ev) {
   if (ev.submitter && ev.submitter.id !== "btnSaveMeta") return;
   ev.preventDefault();
-  const tags = $("editTags").value
-    .split(/[,，]/)
-    .map((s) => s.trim())
-    .filter(Boolean);
+  ensureTagEditors();
+  $("editTagDraft")?.dispatchEvent(new Event("blur"));
+  const tags = tagEditors.file.getTags();
   await api("/api/meta", {
     method: "POST",
     body: JSON.stringify({

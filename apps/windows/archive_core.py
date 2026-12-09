@@ -970,19 +970,23 @@ class ArchiveStore:
         synced_folders = 0
         errors: list[str] = []
         if sync and to_sync:
-            # 下级文件夹也带上
+            # 下级文件夹：写入「该夹生效标签」（含本夹刚保存的 + 更上级）
             for pref in self.list_folders():
                 if pref == prefix or not pref.startswith(prefix + "/"):
                     continue
                 try:
-                    if self._merge_tags_into_meta(pref, to_sync):
+                    # 对每个子夹用其完整生效标签，避免只推送本夹标签、漏掉中间母夹后来补的标签
+                    need = self.effective_tags(pref)
+                    if self._merge_tags_into_meta(pref, need):
                         synced_folders += 1
                 except Exception as exc:
                     errors.append(f"{pref}: {exc}")
-            # 下级文件
+            # 下级文件：同样按文件路径合并全部母夹标签
             for e in self.entries_under(prefix):
                 try:
-                    if self._merge_tags_into_meta(e.path, to_sync):
+                    fm = self.load_meta(e.path)
+                    need = self.effective_tags(e.path, own=list(fm.tags))
+                    if self._merge_tags_into_meta(e.path, need):
                         synced_files += 1
                 except Exception as exc:
                     errors.append(f"{e.path}: {exc}")
