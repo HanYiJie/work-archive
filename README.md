@@ -5,35 +5,35 @@
 
 仓库：https://github.com/HanYiJie/work-archive
 
-## Windows
+## 安装包
 
-需 Python 3.10+。
+见 [`release/`](release/)：
+
+| 文件 | 说明 |
+|------|------|
+| `工作归档-android-0.9.1.apk` | Android |
+| `工作归档-windows-0.8.0.zip` | Windows（解压后双击 `启动.bat`，需 Python 3.10+） |
+
+## 从源码运行
+
+**Windows**
 
 ```bat
 cd apps\windows
 启动.bat
 ```
 
-浏览器打开 `http://127.0.0.1:8766/`，点「一键连接坚果云」（优先 `D:\我的坚果云\工作归档`）。
+打开 `http://127.0.0.1:8766/`，点「一键连接坚果云」。
 
-## Android
+**Android**
 
 ```bat
 cd apps\android
 gradle assembleDebug
 ```
 
-安装 `app/build/outputs/apk/debug/app-debug.apk`。  
-可登录坚果云（应用密码）或局域网连电脑；点开才下载单文件。
+## 说明
 
-## 目录约定
-
-```text
-工作归档/
-  .archive/meta/     # 标签备注（勿删）
-  <项目>/
-    <年份或业务夹>/
-      文件…
-```
-
-子夹/文件会继承母夹标签。手机端标签来自云端 meta 或电脑服务。
+- 手机可登录坚果云（应用密码）或局域网连电脑；点开才下单文件  
+- 子夹/文件继承母夹标签  
+- 常见归档路径：`D:\我的坚果云\工作归档`
