@@ -15,7 +15,10 @@ ROOT = Path(__file__).resolve().parent
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from flask import Flask, jsonify, request, send_from_directory
+import socket
+from urllib.parse import unquote
+
+from flask import Flask, jsonify, request, send_file, send_from_directory
 
 from archive_core import ArchiveStore
 
@@ -24,16 +27,75 @@ STATIC = ROOT / "web"
 
 app = Flask(__name__, static_folder=str(STATIC), static_url_path="")
 
+
+@app.after_request
+def add_cors(resp):
+    """手机 App 局域网访问。"""
+    resp.headers["Access-Control-Allow-Origin"] = "*"
+    resp.headers["Access-Control-Allow-Headers"] = "Content-Type"
+    resp.headers["Access-Control-Allow-Methods"] = "GET, POST, OPTIONS"
+    return resp
+
+
+@app.route("/api/<path:_any>", methods=["OPTIONS"])
+def api_options(_any):
+    return ("", 204)
+
 _scan_cache: dict = {"key": None, "at": 0.0, "entries": []}
 _scan_lock = threading.Lock()
 _jobs: dict[str, dict] = {}
 _jobs_lock = threading.Lock()
 
 
+# 一键连接候选：D 盘优先（坚果云常改到 D:\我的坚果云）
 DEFAULT_ROOT_CANDIDATES = [
+    Path(r"D:\我的坚果云\工作归档"),
+    Path(r"D:\Nutstore\工作归档"),
+    Path(r"D:\坚果云\工作归档"),
     Path.home() / "Nutstore" / "工作归档",
     Path(r"C:\Users\PC\Nutstore\工作归档"),
 ]
+
+
+def discover_archive_roots() -> list[Path]:
+    """扫描常见坚果云根下的「工作归档」，D 盘优先。"""
+    found: list[Path] = []
+    seen: set[str] = set()
+
+    def add(p: Path) -> None:
+        try:
+            if not p.exists() or not p.is_dir():
+                return
+            key = str(p.resolve()).lower()
+            if key in seen:
+                return
+            seen.add(key)
+            found.append(p.resolve())
+        except Exception:
+            return
+
+    for cand in DEFAULT_ROOT_CANDIDATES:
+        add(cand)
+
+    # 扫 D:/E: 上常见坚果云根目录
+    for drive in ("D:\\", "E:\\"):
+        if not Path(drive).exists():
+            continue
+        for name in ("我的坚果云", "Nutstore", "坚果云", "坚果云同步"):
+            root = Path(drive) / name
+            add(root / "工作归档")
+            # 若同步根下还没有「工作归档」，但根目录本身可作归档（含 .archive）
+            if (root / ".archive").is_dir():
+                add(root)
+
+    # 用户主目录下
+    home = Path.home()
+    for name in ("Nutstore", "我的坚果云", "坚果云"):
+        add(home / name / "工作归档")
+
+    # D 盘路径排前面
+    found.sort(key=lambda p: (0 if str(p).upper().startswith("D:") else 1, str(p).lower()))
+    return found
 
 
 def load_config() -> dict:
@@ -57,20 +119,19 @@ def save_config(cfg: dict) -> None:
 
 
 def ensure_default_root(cfg: dict) -> dict:
-    """若未配置或路径失效，自动挂上常见的坚果云「工作归档」。"""
+    """若未配置或路径失效，自动挂上常见的坚果云「工作归档」（优先 D 盘）。"""
     root = (cfg.get("archive_root") or "").strip()
     if root and Path(root).exists():
         return cfg
-    for cand in DEFAULT_ROOT_CANDIDATES:
-        if cand.exists() and cand.is_dir():
-            cfg = dict(cfg)
-            cfg["archive_root"] = str(cand.resolve())
-            save_config(cfg)
-            try:
-                ArchiveStore(cand).ensure_layout()
-            except Exception:
-                pass
-            return cfg
+    for cand in discover_archive_roots():
+        cfg = dict(cfg)
+        cfg["archive_root"] = str(cand)
+        save_config(cfg)
+        try:
+            ArchiveStore(cand).ensure_layout()
+        except Exception:
+            pass
+        return cfg
     return cfg
 
 
@@ -167,22 +228,108 @@ def index():
     return send_from_directory(STATIC, "index.html")
 
 
+def lan_ipv4_list() -> list[str]:
+    ips: list[str] = []
+    try:
+        hostname = socket.gethostname()
+        for info in socket.getaddrinfo(hostname, None, socket.AF_INET):
+            ip = info[4][0]
+            if ip and not ip.startswith("127.") and ip not in ips:
+                ips.append(ip)
+    except Exception:
+        pass
+    try:
+        s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        s.connect(("8.8.8.8", 80))
+        ip = s.getsockname()[0]
+        s.close()
+        if ip and not ip.startswith("127.") and ip not in ips:
+            ips.insert(0, ip)
+    except Exception:
+        pass
+    return ips
+
+
 @app.get("/api/config")
 def api_get_config():
     cfg = ensure_default_root(load_config())
     root = (cfg.get("archive_root") or "").strip()
     exists = bool(root) and Path(root).exists()
-    return jsonify({"ok": True, "archive_root": root, "exists": exists})
+    port = int(cfg.get("port") or 8766)
+    host = cfg.get("host") or "0.0.0.0"
+    ips = lan_ipv4_list()
+    return jsonify({
+        "ok": True,
+        "archive_root": root,
+        "exists": exists,
+        "host": host,
+        "port": port,
+        "lan_ips": ips,
+        "phone_urls": [f"http://{ip}:{port}" for ip in ips],
+    })
+
+
+@app.get("/api/download")
+def api_download():
+    """手机只读下载：按相对路径取文件，不写回归档。"""
+    store, err = store_or_error()
+    if err:
+        return err
+    rel = unquote(str(request.args.get("path") or "")).replace("\\", "/").lstrip("/")
+    if not rel or ".." in rel.split("/"):
+        return jsonify({"ok": False, "error": "非法路径"}), 400
+    try:
+        path = store.absolute(rel)
+    except ValueError:
+        return jsonify({"ok": False, "error": "非法路径"}), 400
+    if not path.exists() or not path.is_file():
+        return jsonify({"ok": False, "error": "文件不存在"}), 404
+    return send_file(path, as_attachment=True, download_name=path.name)
 
 
 @app.post("/api/connect_default")
 def api_connect_default():
-    cfg = ensure_default_root(load_config())
-    root = (cfg.get("archive_root") or "").strip()
-    if not root or not Path(root).exists():
-        return jsonify({"ok": False, "error": "未找到 C:\\Users\\PC\\Nutstore\\工作归档，请手动浏览选择"}), 400
+    """一键连接：优先 D:\\我的坚果云\\工作归档，找不到再试其它常见位置。"""
+    data = request.get_json(force=True, silent=True) or {}
+    prefer_d = bool(data.get("prefer_d", True))
+    force = bool(data.get("force", True))  # 默认重新探测，便于从 C 切到 D
+
+    roots = discover_archive_roots()
+    if prefer_d:
+        d_roots = [p for p in roots if str(p).upper().startswith("D:")]
+        pick = (d_roots or roots)
+    else:
+        pick = roots
+
+    if not pick:
+        return jsonify({
+            "ok": False,
+            "error": "未找到「工作归档」。请在 D:\\我的坚果云 下建好该文件夹，或点「浏览…」手动选择。",
+            "candidates": [],
+        }), 400
+
+    chosen = pick[0]
+    # 若当前已指向有效路径且未要求强制切换，可保留；force 时改用探测结果（优先 D）
+    cfg = load_config()
+    current = (cfg.get("archive_root") or "").strip()
+    if force or not current or not Path(current).exists():
+        cfg["archive_root"] = str(chosen)
+        save_config(cfg)
+        try:
+            ArchiveStore(chosen).ensure_layout()
+        except Exception:
+            pass
+        root = str(chosen)
+    else:
+        root = current
+
     invalidate_scan_cache()
-    return jsonify({"ok": True, "archive_root": root, "exists": True})
+    return jsonify({
+        "ok": True,
+        "archive_root": root,
+        "exists": True,
+        "candidates": [str(p) for p in roots],
+    })
 
 
 @app.post("/api/config")
@@ -231,6 +378,7 @@ def api_upload():
         return err
     project = (request.form.get("project") or "未分类").strip() or "未分类"
     year = (request.form.get("year") or "").strip() or None
+    under = str(request.form.get("under") or "").strip()
     files = request.files.getlist("files")
     if not files:
         return jsonify({"ok": False, "error": "没有收到文件"}), 400
@@ -251,12 +399,13 @@ def api_upload():
         # 浏览器选文件夹时：相对路径以文件夹名开头；未指定项目则用文件夹名当项目，避免打散进未分类
         use_project = project
         use_rel = raw_name
-        if project in ("未分类", "全部", "") and len(parts) >= 2:
+        use_under = under
+        if not under and project in ("未分类", "全部", "") and len(parts) >= 2:
             use_project = parts[0]
             use_rel = "/".join(parts[1:]) if len(parts) > 1 else parts[0]
         try:
             data = f.read()
-            imported.append(store.import_bytes(use_rel, data, use_project, year))
+            imported.append(store.import_bytes(use_rel, data, use_project, year, under=use_under))
         except Exception as exc:
             errors.append(f"{raw_name}: {exc}")
     if not imported:
@@ -305,7 +454,11 @@ def api_entries():
     else:
         entries.sort(key=lambda e: e.mtime, reverse=True)
     projects = store.list_projects()
-    tags = sorted({t for e in all_entries for t in e.tags})
+    folders = store.list_folders()
+    if project:
+        folders = [f for f in folders if f == project or f.startswith(project + "/")]
+    folder_tags = store.folder_tags_map(folders)
+    tags = sorted({t for e in all_entries for t in e.tags} | {t for ts in folder_tags.values() for t in ts})
     return jsonify({
         "ok": True,
         "count": len(entries),
@@ -313,6 +466,8 @@ def api_entries():
         "fav_count": sum(1 for e in all_entries if e.favorite),
         "entries": [e.to_dict() for e in entries],
         "projects": projects,
+        "folders": folders,
+        "folder_tags": folder_tags,
         "tags": tags,
     })
 
@@ -334,6 +489,54 @@ def api_projects_create():
     except Exception as exc:
         return jsonify({"ok": False, "error": str(exc)}), 400
     return jsonify({"ok": True, "name": created, "projects": store.list_projects()})
+
+
+@app.post("/api/projects/rename")
+def api_projects_rename():
+    """修改左侧书脊项目名。"""
+    store, err = store_or_error()
+    if err:
+        return err
+    data = request.get_json(force=True, silent=True) or {}
+    old = str(data.get("old") or data.get("prefix") or "").strip()
+    name = str(data.get("name") or data.get("new_name") or "").strip()
+    if not old or not name:
+        return jsonify({"ok": False, "error": "需要原名称与新名称"}), 400
+    try:
+        result = store.rename_project(old, name)
+    except FileNotFoundError as exc:
+        return jsonify({"ok": False, "error": str(exc)}), 404
+    except ValueError as exc:
+        return jsonify({"ok": False, "error": str(exc)}), 400
+    except Exception as exc:
+        return jsonify({"ok": False, "error": str(exc)}), 400
+    invalidate_scan_cache()
+    return jsonify({"ok": True, **result})
+
+
+@app.post("/api/folders")
+def api_folders_create():
+    """在当前项目下新建空文件夹（树状结构）。"""
+    store, err = store_or_error()
+    if err:
+        return err
+    data = request.get_json(force=True, silent=True) or {}
+    project = str(data.get("project") or "").strip()
+    name = str(data.get("name") or "").strip()
+    year = str(data.get("year") or "").strip() or None
+    under = str(data.get("under") or data.get("parent") or "").strip()
+    if not project:
+        return jsonify({"ok": False, "error": "请先点左侧项目书脊，再新建文件夹"}), 400
+    if not name:
+        return jsonify({"ok": False, "error": "请填写文件夹名"}), 400
+    try:
+        path = store.create_folder(project, name, year=year, under=under)
+    except ValueError as exc:
+        return jsonify({"ok": False, "error": str(exc)}), 400
+    except Exception as exc:
+        return jsonify({"ok": False, "error": str(exc)}), 400
+    invalidate_scan_cache()
+    return jsonify({"ok": True, "path": path, "folders": store.list_folders()})
 
 
 @app.post("/api/meta")
@@ -464,6 +667,82 @@ def api_folder_delete():
     return jsonify({"ok": True, **result})
 
 
+@app.post("/api/folder/move")
+def api_folder_move():
+    """把源文件夹整夹移入目标文件夹内。"""
+    store, err = store_or_error()
+    if err:
+        return err
+    data = request.get_json(force=True, silent=True) or {}
+    src = str(data.get("src") or data.get("prefix") or "").replace("\\", "/").lstrip("/")
+    dest = str(data.get("dest") or data.get("into") or "").replace("\\", "/").lstrip("/")
+    if not src or not dest:
+        return jsonify({"ok": False, "error": "需要 src 与 dest 文件夹路径"}), 400
+    try:
+        result = store.move_folder_into(src, dest)
+    except FileNotFoundError as exc:
+        return jsonify({"ok": False, "error": str(exc)}), 404
+    except ValueError as exc:
+        return jsonify({"ok": False, "error": str(exc)}), 400
+    except Exception as exc:
+        return jsonify({"ok": False, "error": str(exc)}), 400
+    invalidate_scan_cache()
+    return jsonify({"ok": True, **result})
+
+
+@app.post("/api/folder/rename")
+def api_folder_rename():
+    """修改文件夹名称（位置不变）。"""
+    store, err = store_or_error()
+    if err:
+        return err
+    data = request.get_json(force=True, silent=True) or {}
+    prefix = str(data.get("prefix") or data.get("src") or "").replace("\\", "/").lstrip("/")
+    new_name = str(data.get("name") or data.get("new_name") or "").strip()
+    if not prefix or not new_name:
+        return jsonify({"ok": False, "error": "需要文件夹路径与新名称"}), 400
+    try:
+        result = store.rename_folder(prefix, new_name)
+    except FileNotFoundError as exc:
+        return jsonify({"ok": False, "error": str(exc)}), 404
+    except ValueError as exc:
+        return jsonify({"ok": False, "error": str(exc)}), 400
+    except Exception as exc:
+        return jsonify({"ok": False, "error": str(exc)}), 400
+    invalidate_scan_cache()
+    return jsonify({"ok": True, **result})
+
+
+@app.post("/api/folder/tags")
+def api_folder_tags():
+    """给文件夹打标签，并同步加到夹内全部文件。"""
+    store, err = store_or_error()
+    if err:
+        return err
+    data = request.get_json(force=True, silent=True) or {}
+    prefix = str(data.get("prefix") or data.get("path") or "").replace("\\", "/").lstrip("/")
+    if not prefix:
+        return jsonify({"ok": False, "error": "缺少文件夹路径"}), 400
+    if "tags" in data and isinstance(data.get("tags"), list):
+        tags = data.get("tags") or []
+    else:
+        raw = str(data.get("tags_text") or data.get("tag") or "")
+        tags = [t.strip() for t in raw.replace("，", ",").split(",") if t.strip()]
+    sync = data.get("sync", True)
+    if isinstance(sync, str):
+        sync = sync.lower() not in ("0", "false", "no")
+    try:
+        result = store.set_folder_tags(prefix, tags, sync=bool(sync))
+    except FileNotFoundError as exc:
+        return jsonify({"ok": False, "error": str(exc)}), 404
+    except ValueError as exc:
+        return jsonify({"ok": False, "error": str(exc)}), 400
+    except Exception as exc:
+        return jsonify({"ok": False, "error": str(exc)}), 400
+    invalidate_scan_cache()
+    return jsonify({"ok": True, **result})
+
+
 @app.post("/api/folder/promote")
 def api_folder_promote():
     """一键：未分类下的整夹升为独立项目。"""
@@ -557,6 +836,7 @@ def api_import():
     data = request.get_json(force=True, silent=True) or {}
     project = str(data.get("project") or "未分类")
     year = str(data.get("year") or "") or None
+    under = str(data.get("under") or "").strip()
     srcs = data.get("srcs") or []
     if not srcs and data.get("src"):
         srcs = [data.get("src")]
@@ -603,10 +883,14 @@ def api_import():
                 for src in resolved:
                     if src.is_dir():
                         imported.extend(
-                            store.import_folder(src, project, year, on_progress=on_progress)
+                            store.import_folder(
+                                src, project, year, on_progress=on_progress, under=under
+                            )
                         )
                     elif src.is_file():
-                        imported.append(store.import_file(src, project, year))
+                        imported.append(
+                            store.import_file(src, project, year, under=under)
+                        )
                         _set_job(
                             job_id,
                             done=len(imported),
@@ -667,19 +951,28 @@ def api_import():
 
 def main():
     cfg = ensure_default_root(load_config())
-    host = cfg.get("host") or "127.0.0.1"
+    # 默认监听全网卡，手机同局域网可只读访问；本机仍用 127.0.0.1
+    host = cfg.get("host") or "0.0.0.0"
     port = int(cfg.get("port") or 8766)
-    url = f"http://{host}:{port}/"
-    print(f"工作归档已启动：{url}")
+    if host == "127.0.0.1":
+        # 旧配置仅本机：自动放开局域网，方便手机
+        host = "0.0.0.0"
+        cfg["host"] = host
+        try:
+            save_config(cfg)
+        except Exception:
+            pass
+    print(f"工作归档已启动：http://127.0.0.1:{port}/")
+    for ip in lan_ipv4_list():
+        print(f"手机访问：http://{ip}:{port}/  （App 填此地址，只读下载）")
     print(f"配置文件：{CONFIG_PATH}")
     print(f"归档目录：{cfg.get('archive_root') or '（未设置）'}")
     if "--no-browser" not in sys.argv:
         try:
-            webbrowser.open(url)
+            webbrowser.open(f"http://127.0.0.1:{port}/")
         except Exception:
             pass
     from waitress import serve
-    # 大文件夹走后台任务后，HTTP 请求本身很快；仍放宽超时以防万一
     serve(app, host=host, port=port, channel_timeout=300, threads=8)
 
 

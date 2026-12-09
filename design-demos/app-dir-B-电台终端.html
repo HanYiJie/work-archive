@@ -1,0 +1,57 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>方向 B · 电台终端</title>
+<style>
+  :root { --bg:#0b1020; --panel:#141c2e; --line:#243049; --text:#e8eef8; --dim:#8b97b0; --ok:#3dd68c; --warn:#f0b429; }
+  * { box-sizing:border-box; }
+  body { margin:0; min-height:100vh; background:#06080f; color:var(--text); font-family:ui-monospace,"Cascadia Mono","Sarasa Mono SC",Consolas,monospace; display:flex; flex-direction:column; align-items:center; padding:28px 16px 48px; }
+  .label { color:var(--ok); font-size:11px; letter-spacing:.25em; }
+  h1 { margin:8px 0; font-size:26px; font-weight:600; }
+  .pitch { max-width:440px; text-align:center; color:var(--dim); font-size:13px; line-height:1.6; margin-bottom:24px; font-family:"Segoe UI","PingFang SC",sans-serif; }
+  .phone { width:320px; height:640px; border-radius:28px; border:2px solid #2a3550; background:var(--bg); overflow:hidden; box-shadow:0 20px 50px rgba(0,0,0,.55); display:flex; flex-direction:column; }
+  .top { padding:14px 14px 10px; border-bottom:1px solid var(--line); }
+  .top .h { font-size:14px; color:var(--ok); }
+  .top .s { font-size:11px; color:var(--dim); margin-top:4px; }
+  .link { margin-top:10px; background:var(--panel); border:1px solid var(--line); border-radius:8px; padding:8px 10px; font-size:11px; color:var(--warn); }
+  .acts { display:flex; gap:8px; margin-top:10px; }
+  .acts button { flex:1; background:transparent; border:1px solid var(--ok); color:var(--ok); border-radius:8px; padding:8px; font:inherit; font-size:12px; }
+  .tabs { display:flex; gap:0; border-bottom:1px solid var(--line); }
+  .tabs span { flex:1; text-align:center; padding:10px 0; font-size:11px; color:var(--dim); border-bottom:2px solid transparent; }
+  .tabs span.on { color:var(--text); border-bottom-color:var(--ok); }
+  .q { margin:10px 12px; background:var(--panel); border:1px solid var(--line); border-radius:8px; padding:8px 10px; font-size:12px; color:var(--dim); }
+  .feed { flex:1; overflow:auto; padding:0 12px 12px; }
+  .row { display:grid; grid-template-columns:64px 1fr auto; gap:8px; align-items:center; padding:10px 0; border-bottom:1px solid #1a2235; font-size:12px; }
+  .proj { color:var(--warn); }
+  .name { color:var(--text); }
+  .meta { color:var(--dim); font-size:10px; }
+  .dl { color:var(--ok); font-size:11px; }
+  .status { padding:8px 12px; border-top:1px solid var(--line); font-size:10px; color:var(--dim); }
+  .foot { margin-top:22px; font-size:12px; color:#6a7690; text-align:center; max-width:380px; line-height:1.5; font-family:"Segoe UI","PingFang SC",sans-serif; }
+</style>
+</head>
+<body>
+  <div class="label">DIRECTION B</div>
+  <h1>电台终端</h1>
+  <p class="pitch">主屏形态=调度台日志流。签名处=「连接电脑」像接通频道。数据形状=一行一行路径。颜色只回答「通了 / 在下」。嗓音像井下电台：短句、状态明确。</p>
+  <div class="phone">
+    <div class="top">
+      <div class="h">WORK-ARCHIVE // READ-ONLY</div>
+      <div class="s">LAN channel · no Nutstore client</div>
+      <div class="link">http://192.168.3.45:8766</div>
+      <div class="acts"><button>CONNECT</button><button>REFRESH</button></div>
+    </div>
+    <div class="tabs"><span class="on">ALL</span><span>地质</span><span>FAV</span></div>
+    <div class="q">/ search name tag note</div>
+    <div class="feed">
+      <div class="row"><div class="proj">地质</div><div><div class="name">8.xlsx</div><div class="meta">西井/…/轨迹 · 西井</div></div><div class="dl">GET</div></div>
+      <div class="row"><div class="proj">地质</div><div><div class="name">实测底板.xlsx</div><div class="meta">西井/资料文件</div></div><div class="dl">GET</div></div>
+      <div class="row"><div class="proj">地质</div><div><div class="name">14#孔.xlsx</div><div class="meta">西二盘区</div></div><div class="dl">GET</div></div>
+    </div>
+    <div class="status">LINK OK · DOWNLOAD ONLY · 0 UPLOAD</div>
+  </div>
+  <p class="foot">机制借自「对讲机/调度屏」：先接通频道，再拉文件。不做成圆角卡片商店。<br/>选 B 回：「要电台终端」</p>
+</body>
+</html>

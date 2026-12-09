@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>工作归档 · 书脊档案</title>
-  <link rel="stylesheet" href="/styles.css?v=spine7" />
+  <link rel="stylesheet" href="/styles.css?v=spine29" />
 </head>
 <body>
   <div class="shell">
@@ -37,17 +37,24 @@
 
       <section class="setup card hidden" id="setupBox">
         <div class="panel-title">设置</div>
-        <p class="panel-desc">连接归档目录后才能导入。一般选坚果云里的「工作归档」。</p>
+        <p class="panel-desc">连接归档目录后才能导入。「一键连接」会优先找 D 盘坚果云里的「工作归档」。</p>
         <div class="row" style="margin-bottom:10px">
           <button type="button" id="btnConnectDefault">一键连接坚果云</button>
         </div>
         <label>或手动指定路径</label>
         <div class="row">
-          <input id="rootInput" type="text" placeholder="例如 C:\Users\PC\Nutstore\工作归档" />
+          <input id="rootInput" type="text" placeholder="例如 D:\我的坚果云\工作归档" />
           <button type="button" class="ghost" id="btnBrowseRoot">浏览…</button>
           <button type="button" class="ghost" id="btnSaveRoot">保存</button>
         </div>
         <p class="hint" id="rootHint"></p>
+
+        <div class="phone-access" id="phoneAccess">
+          <div class="import-label">手机只读访问（不必装坚果云）</div>
+          <p class="panel-desc">手机与电脑同一 WiFi，App 里填下面地址。只能下载打开，不会上传或改电脑档案。</p>
+          <p class="phone-urls" id="phoneUrls">启动服务后显示局域网地址…</p>
+        </div>
+
         <div class="setup-tools">
           <button type="button" class="ghost" id="btnOrganize">智能整理</button>
           <button type="button" class="ghost" id="btnOpenRoot">打开目录</button>
@@ -56,7 +63,7 @@
       </section>
 
       <section class="import card hidden" id="dropZone">
-        <div class="panel-title">导入到当前项目</div>
+        <div class="panel-title">导入</div>
         <p class="panel-desc">选来源 → 确认项目 → 开始归档。</p>
 
         <div class="import-steps">
@@ -79,7 +86,7 @@
           <div class="import-step">
             <div class="import-label">2. 项目 / 年份</div>
             <div class="row meta-row">
-              <input id="importProject" type="text" placeholder="项目名（空=用文件夹名）" value="未分类" />
+              <input id="importProject" type="text" placeholder="项目名" value="" />
               <input id="importYear" type="text" placeholder="年份" style="max-width:100px" />
             </div>
           </div>
@@ -97,14 +104,20 @@
         </div>
       </section>
 
-      <p class="stats" id="statsLine"></p>
+      <div class="list-toolbar" id="listToolbar">
+        <div>
+          <p class="stats" id="statsLine"></p>
+          <p class="hint how-hint" id="howHint"></p>
+        </div>
+        <button type="button" class="ghost" id="btnNewFolder" title="在当前项目下新建文件夹">新建文件夹</button>
+      </div>
       <section class="list" id="list"></section>
       <p class="status" id="status">就绪</p>
     </main>
   </div>
 
   <dialog id="editDlg">
-    <form method="dialog" id="editForm" class="card dlg">
+    <form method="dialog" id="editForm" class="card dlg" novalidate>
       <h3 id="editTitle">编辑</h3>
       <label>标签（逗号分隔）</label>
       <input id="editTags" type="text" />
@@ -112,7 +125,7 @@
       <textarea id="editNote" rows="4"></textarea>
       <label class="check"><input id="editFav" type="checkbox" /> 收藏</label>
       <div class="row end">
-        <button value="cancel" class="ghost" type="submit">取消</button>
+        <button type="button" class="ghost" data-close-dlg="editDlg">取消</button>
         <button id="btnSaveMeta" value="default" type="submit">保存</button>
       </div>
     </form>
@@ -121,7 +134,7 @@
   <dialog id="orgDlg">
     <div class="card dlg org-dlg">
       <h3>智能整理预览</h3>
-      <p class="panel-desc">优先整夹归档；已有标签或已在正确项目下的文件不参与整理。</p>
+      <p class="panel-desc">未分类会建议归入已有项目；已有标签、已在正式项目下的不参与。</p>
       <div id="orgList" class="org-list"></div>
       <div class="row end">
         <button type="button" class="ghost" id="btnOrgCancel">取消</button>
@@ -131,34 +144,95 @@
   </dialog>
 
   <dialog id="folderDlg">
-    <form method="dialog" id="folderForm" class="card dlg">
+    <form method="dialog" id="folderForm" class="card dlg" novalidate>
       <h3 id="folderDlgTitle">归档文件夹</h3>
       <p class="panel-desc" id="folderDlgDesc">整夹挪到「项目/年份/夹名/」，内部结构保持不变。</p>
       <label>目标项目</label>
-      <input id="folderProject" type="text" list="projectList" placeholder="例如：某巷道工程" required />
+      <input id="folderProject" type="text" list="projectList" placeholder="例如：某巷道工程" />
       <datalist id="projectList"></datalist>
       <label>年份</label>
       <input id="folderYear" type="text" placeholder="例如：2026" />
       <div class="row end">
-        <button value="cancel" class="ghost" type="submit">取消</button>
+        <button type="button" class="ghost" data-close-dlg="folderDlg">取消</button>
         <button id="btnFolderArchive" value="default" type="submit">确认归档</button>
       </div>
     </form>
   </dialog>
 
   <dialog id="projectDlg">
-    <form method="dialog" id="projectForm" class="card dlg">
+    <form method="dialog" id="projectForm" class="card dlg" novalidate>
       <h3>新建项目</h3>
-      <p class="panel-desc">先在左侧加一书脊，之后导入时选中它，再往里归档文件。</p>
+      <p class="panel-desc">左侧加一书脊。若要在项目里建树状文件夹，请先点中该书脊，再点「新建文件夹」。</p>
       <label>项目名</label>
-      <input id="projectName" type="text" placeholder="例如：地质项目" maxlength="60" required />
+      <input id="projectName" type="text" placeholder="例如：地质项目" maxlength="60" />
       <div class="row end">
-        <button value="cancel" class="ghost" type="submit">取消</button>
+        <button type="button" class="ghost" data-close-dlg="projectDlg">取消</button>
         <button id="btnCreateProject" value="default" type="submit">创建</button>
       </div>
     </form>
   </dialog>
 
-  <script src="/app.js?v=spine7"></script>
+  <dialog id="folderTagDlg">
+    <form method="dialog" id="folderTagForm" class="card dlg" novalidate>
+      <h3 id="folderTagTitle">文件夹标签</h3>
+      <p class="panel-desc" id="folderTagDesc">标签会同步加到这个夹下面的全部文件。</p>
+      <label>标签（逗号分隔）</label>
+      <input id="folderTagInput" type="text" placeholder="例如：钻孔, 轨迹, 西井" maxlength="200" />
+      <div class="row end">
+        <button type="button" class="ghost" data-close-dlg="folderTagDlg">取消</button>
+        <button id="btnFolderTagSave" value="default" type="submit">保存并同步</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="renameDlg">
+    <form method="dialog" id="renameForm" class="card dlg" novalidate>
+      <h3 id="renameTitle">修改名称</h3>
+      <p class="panel-desc" id="renameDesc">只改名字，位置和里面的文件都不变。</p>
+      <label>新名称</label>
+      <input id="renameName" type="text" placeholder="输入新名称" maxlength="80" />
+      <input id="renamePrefix" type="hidden" value="" />
+      <input id="renameKind" type="hidden" value="folder" />
+      <div class="row end">
+        <button type="button" class="ghost" data-close-dlg="renameDlg">取消</button>
+        <button id="btnRenameSave" value="default" type="submit">保存</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="moveDlg">
+    <form method="dialog" id="moveForm" class="card dlg" novalidate>
+      <h3>移到文件夹</h3>
+      <p class="panel-desc" id="moveDesc">把整夹挪进下面选的目标里，夹名与内部结构保持不变。</p>
+      <label>目标位置</label>
+      <select id="moveDest" size="8" class="move-dest"></select>
+      <input id="moveSrc" type="hidden" value="" />
+      <input id="moveSrcTitle" type="hidden" value="" />
+      <div class="row end">
+        <button type="button" class="ghost" data-close-dlg="moveDlg">取消</button>
+        <button id="btnMoveSave" value="default" type="submit">确认移入</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="mkdirDlg">
+    <form method="dialog" id="mkdirForm" class="card dlg" novalidate>
+      <h3 id="mkdirTitle">新建文件夹</h3>
+      <p class="panel-desc" id="mkdirDesc">建在当前项目下，可继续嵌套成树状结构。</p>
+      <label>文件夹名</label>
+      <input id="mkdirName" type="text" placeholder="例如：轨迹 / 报告" maxlength="80" />
+      <div id="mkdirYearWrap" class="hidden">
+        <label>年份</label>
+        <input id="mkdirYear" type="text" placeholder="例如：2026" />
+      </div>
+      <input id="mkdirUnder" type="hidden" value="" />
+      <div class="row end">
+        <button type="button" class="ghost" data-close-dlg="mkdirDlg">取消</button>
+        <button id="btnMkdirCreate" value="default" type="submit">创建</button>
+      </div>
+    </form>
+  </dialog>
+
+  <script src="/app.js?v=spine29"></script>
 </body>
 </html>

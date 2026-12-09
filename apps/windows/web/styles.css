@@ -90,6 +90,22 @@ body {
   background: rgba(245, 239, 230, 0.08);
   border-style: solid;
 }
+.spine[title]::after { content: none; }
+
+.move-dest {
+  width: 100%;
+  min-height: 180px;
+  margin: 8px 0 14px;
+  padding: 6px;
+  border: 1px solid rgba(0,0,0,0.15);
+  border-radius: 8px;
+  background: #faf8f4;
+  font: inherit;
+  line-height: 1.45;
+}
+.move-dest option {
+  padding: 6px 8px;
+}
 
 .main { padding: 20px 22px 36px; min-width: 0; }
 .topbar {
@@ -194,10 +210,26 @@ button.ghost {
   color: var(--ink);
   border: 1px solid var(--line);
 }
-button:hover { filter: brightness(1.04); }
+button:hover:not(:disabled) { filter: none; opacity: 0.92; }
+button.btn-more:hover,
+.folder-actions .btn-more:hover {
+  opacity: 1;
+  background: var(--chip) !important;
+}
 button:disabled { opacity: 0.55; cursor: wait; }
 .hint { margin: 8px 0 0; color: var(--mute); font-size: 13px; }
-.stats { margin: 14px 0 8px; color: var(--accent); font-size: 13px; }
+.list-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin: 14px 0 8px;
+  flex-wrap: wrap;
+}
+.list-toolbar .stats { margin: 0; }
+.list-toolbar #btnNewFolder { width: auto; padding: 6px 12px; font-size: 12px; }
+.list-toolbar #btnNewFolder:disabled { opacity: 0.4; cursor: not-allowed; }
+.stats { color: var(--accent); font-size: 13px; }
 .status { color: var(--mute); font-size: 13px; margin-top: 10px; }
 .panel-title { font-size: 16px; font-weight: 700; margin-bottom: 4px; }
 .panel-desc { color: var(--mute); font-size: 13px; margin: 0 0 12px; line-height: 1.5; }
@@ -302,33 +334,39 @@ button:disabled { opacity: 0.55; cursor: wait; }
   color: var(--mute) !important;
   border: 1px solid var(--line) !important;
 }
-.actions .more-menu {
+.more-menu {
   display: none;
-  position: absolute;
-  right: 0;
-  top: calc(100% + 4px);
-  min-width: 108px;
+  position: fixed;
+  min-width: 148px;
   background: #fff;
   border: 1px solid var(--line);
-  border-radius: 10px;
-  box-shadow: 0 10px 28px rgba(40, 30, 10, 0.12);
+  border-radius: 12px;
+  box-shadow: 0 14px 36px rgba(40, 30, 10, 0.22);
   padding: 6px;
-  z-index: 20;
+  z-index: 10000;
 }
-.actions .more-menu.open { display: flex; flex-direction: column; gap: 4px; }
-.actions .more-menu button {
+.more-menu.open {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.more-menu button {
   width: 100%;
   justify-content: flex-start;
   text-align: left;
-  padding: 8px 10px;
-  font-size: 13px;
+  padding: 10px 12px;
+  font-size: 14px;
   background: transparent !important;
   color: var(--ink) !important;
   border: 0 !important;
   border-radius: 8px;
+  opacity: 1 !important;
 }
-.actions .more-menu button:hover { background: var(--chip) !important; }
-.actions .more-menu .btn-danger {
+.more-menu button:hover {
+  background: var(--chip) !important;
+  opacity: 1 !important;
+}
+.more-menu .btn-danger {
   color: #9e3b30 !important;
 }
 
@@ -372,7 +410,14 @@ dialog::backdrop { background: rgba(28, 25, 21, 0.35); }
   border-radius: 14px;
   background: #fffaf2;
   margin-bottom: 10px;
-  overflow: hidden;
+  /* 不可 overflow:hidden，否则 ⋯ 菜单会被裁掉 */
+  overflow: visible;
+}
+.folder > .folder-head {
+  border-radius: 14px 14px 0 0;
+}
+.folder:not(.open) > .folder-head {
+  border-radius: 14px;
 }
 .folder-head {
   display: grid;
@@ -383,7 +428,7 @@ dialog::backdrop { background: rgba(28, 25, 21, 0.35); }
   cursor: pointer;
   background: #f7f1e6;
 }
-.folder-head:hover { filter: brightness(0.98); }
+.folder-head:hover { background: #efe8dc; }
 .folder-head h3 { margin: 0; font-size: 15px; }
 .folder-mark {
   width: 18px;
@@ -419,7 +464,7 @@ dialog::backdrop { background: rgba(28, 25, 21, 0.35); }
 }
 .folder-actions button {
   font-size: 12px;
-  padding: 4px 10px;
+  padding: 5px 10px;
   border-radius: 999px;
   border: 1px solid var(--line);
   background: #fff !important;
@@ -427,11 +472,42 @@ dialog::backdrop { background: rgba(28, 25, 21, 0.35); }
   cursor: pointer;
   width: auto;
 }
-.folder-actions button:hover { filter: brightness(0.97); }
+.folder-actions button:hover { background: var(--chip) !important; }
+.folder-actions .btn-folder-primary {
+  border-color: #c5d8cf !important;
+  color: var(--accent) !important;
+  background: #f3faf6 !important;
+}
 .folder-actions .btn-promote {
   background: var(--accent) !important;
   color: #fff !important;
   border-color: transparent !important;
+}
+.folder-selected {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+.how-hint {
+  margin: 2px 0 0;
+  font-size: 12px;
+  color: var(--mute);
+  max-width: 560px;
+  line-height: 1.4;
+}
+.phone-access {
+  margin-top: 14px;
+  padding: 12px 14px;
+  border: 1px dashed rgba(44, 74, 62, 0.28);
+  border-radius: 10px;
+  background: #f7faf7;
+}
+.phone-urls {
+  margin: 6px 0 0;
+  font-family: ui-monospace, Consolas, monospace;
+  font-size: 13px;
+  color: var(--accent);
+  word-break: break-all;
+  line-height: 1.5;
 }
 .folder-actions .btn-danger {
   background: #9e3b30 !important;
@@ -449,28 +525,6 @@ dialog::backdrop { background: rgba(28, 25, 21, 0.35); }
   border-radius: 999px;
 }
 .folder-more { position: relative; }
-.folder-more .more-menu {
-  display: none;
-  position: absolute;
-  right: 0;
-  top: calc(100% + 4px);
-  min-width: 120px;
-  background: #fff;
-  border: 1px solid var(--line);
-  border-radius: 10px;
-  box-shadow: 0 10px 28px rgba(40, 30, 10, 0.12);
-  padding: 6px;
-  z-index: 20;
-}
-.folder-more .more-menu.open { display: flex; flex-direction: column; gap: 4px; }
-.folder-more .more-menu button {
-  width: 100%;
-  text-align: left;
-  border-radius: 8px;
-  border: 0 !important;
-  background: transparent !important;
-  color: #9e3b30 !important;
-}
 .folder-toggle {
   font-size: 12px;
   color: var(--accent);

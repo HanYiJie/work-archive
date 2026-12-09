@@ -12,6 +12,7 @@ from pathlib import Path
 from typing import Iterable
 
 SKIP_DIR_NAMES = {".archive", ".jianguoyun", ".trash", "@eaDir", ".DS_Store"}
+FOLDER_KEEP = ".keep"  # 空文件夹占位，不出现在文件列表
 DOC_EXTS = {
     ".pdf", ".doc", ".docx", ".xls", ".xlsx", ".ppt", ".pptx",
     ".txt", ".md", ".csv", ".rtf", ".odt", ".ods", ".odp",
@@ -131,18 +132,25 @@ class ArchiveStore:
         )
 
     def list_projects(self) -> list[str]:
-        """已登记项目 ∪ 磁盘上已有文件的项目。"""
+        """已登记项目 ∪ 磁盘上已有文件的项目。
+
+        「未分类」仅在确有文件或子夹时出现在书脊；空的不显示。
+        """
         registered = self._load_registered_projects()
-        from_files = sorted({e.project for e in self.scan() if e.project})
+        entries = self.scan()
+        from_files = sorted({e.project for e in entries if e.project})
+        folders = self.list_folders()
         merged = list(registered)
         seen = set(merged)
         for p in from_files:
             if p not in seen:
                 merged.append(p)
                 seen.add(p)
-        # 未分类沉底，其它按名称
+        has_unsorted = any(e.project == "未分类" for e in entries) or any(
+            f == "未分类" or f.startswith("未分类/") for f in folders
+        )
         rest = sorted([p for p in merged if p != "未分类"], key=lambda s: s.lower())
-        return rest + (["未分类"] if "未分类" in merged else [])
+        return rest + (["未分类"] if has_unsorted else [])
 
     def add_project(self, name: str) -> str:
         """新建空项目：登记 + 创建目录。不自动放文件。"""
@@ -162,6 +170,135 @@ class ArchiveStore:
             self._save_registered_projects(names)
         (self.root / name).mkdir(exist_ok=True)
         return name
+
+    def rename_project(self, old_name: str, new_name: str) -> dict:
+        """改左侧书脊项目名：磁盘顶层目录 + 登记表一起改。"""
+        old_name = (old_name or "").strip()
+        new_name = (new_name or "").strip()
+        if not old_name:
+            raise ValueError("缺少原项目名")
+        if old_name in ("全部", "未分类"):
+            raise ValueError(f"「{old_name}」不能改名")
+        if not new_name:
+            raise ValueError("新名称不能为空")
+        if new_name in ("全部", ".", ".."):
+            raise ValueError("项目名不可用")
+        if any(sep in new_name for sep in ("/", "\\", ":", "*", "?", '"', "<", ">", "|")):
+            raise ValueError("项目名不能包含 \\ / : * ? \" < > |")
+        if len(new_name) > 60:
+            raise ValueError("项目名过长（最多 60 字）")
+        if old_name == new_name:
+            return {"prefix": old_name, "target": new_name, "count": 0, "errors": []}
+
+        result = self.rename_folder(old_name, new_name)
+        names = self._load_registered_projects()
+        updated = []
+        seen = set()
+        for n in names:
+            if n == old_name:
+                n = new_name
+            if n in seen:
+                continue
+            seen.add(n)
+            updated.append(n)
+        if new_name not in seen:
+            updated.append(new_name)
+        self._save_registered_projects(updated)
+        result["projects"] = self.list_projects()
+        return result
+
+    @staticmethod
+    def _valid_folder_segment(name: str) -> str:
+        name = (name or "").strip()
+        if not name:
+            raise ValueError("文件夹名不能为空")
+        if name in (".", ".."):
+            raise ValueError("文件夹名不可用")
+        if any(sep in name for sep in ("/", "\\", ":", "*", "?", '"', "<", ">", "|")):
+            raise ValueError("文件夹名不能包含 \\ / : * ? \" < > |")
+        if len(name) > 80:
+            raise ValueError("文件夹名过长（最多 80 字）")
+        return name
+
+    def create_folder(
+        self,
+        project: str,
+        name: str,
+        year: str | None = None,
+        under: str = "",
+    ) -> str:
+        """新建空文件夹。
+
+        - 无上级：建在 项目/夹名（与年份夹平级，不塞进 2026）
+        - 上级是 项目/2026/…：跟在该路径下
+        - 上级是 项目/业务夹/…：跟在该路径下
+        year 参数仅在「无上级且显式要求进某年」时使用；默认不进年份。
+        """
+        self.ensure_layout()
+        project = (project or "").strip()
+        if not project or project in ("全部",):
+            raise ValueError("请先选择左侧项目书脊（不能在「全部」下建夹）")
+        name = self._valid_folder_segment(name)
+        under = (under or "").replace("\\", "/").strip("/")
+        under_parts: list[str] = []
+        if under:
+            under_parts = [p for p in under.split("/") if p]
+            if any(p.startswith(".") or p in SKIP_DIR_NAMES for p in under_parts):
+                raise ValueError("非法上级路径")
+            if under_parts[0] == project:
+                under_parts = under_parts[1:]
+        if under_parts:
+            dest = self.root / project
+            for p in under_parts:
+                dest = dest / p
+            dest = dest / name
+        else:
+            # 与 2026 等年份夹平级；仅当调用方显式传 year 才进年份
+            year = (year or "").strip()
+            if year:
+                if not (year.isdigit() and len(year) == 4):
+                    raise ValueError("年份须为四位数字")
+                dest = self.root / project / year / name
+            else:
+                dest = self.root / project / name
+        dest = dest.resolve()
+        if not str(dest).startswith(str(self.root)):
+            raise ValueError("非法路径")
+        dest.mkdir(parents=True, exist_ok=True)
+        keep = dest / FOLDER_KEEP
+        if not keep.exists():
+            keep.write_text("", encoding="utf-8")
+        return self.rel_of(dest)
+
+    def list_folders(self) -> list[str]:
+        """列出项目下全部文件夹（含空夹、年份夹）。
+
+        含：项目/2026、项目/业务夹/…、项目/年份/业务夹/…
+        """
+        self.ensure_layout()
+        out: list[str] = []
+        if not self.root.exists():
+            return out
+        for dirpath, dirnames, _filenames in os.walk(self.root):
+            dirnames[:] = [
+                d for d in dirnames
+                if d not in SKIP_DIR_NAMES and not d.startswith(".")
+            ]
+            base = Path(dirpath)
+            if base == self.root:
+                continue
+            try:
+                rel = self.rel_of(base)
+            except ValueError:
+                continue
+            if rel.startswith(".archive"):
+                continue
+            parts = [p for p in rel.split("/") if p]
+            if len(parts) < 2:
+                continue
+            out.append(rel)
+        out.sort()
+        return out
 
     def _meta_path(self, rel: str) -> Path:
         return self.meta_dir / f"{meta_key(rel)}.json"
@@ -263,7 +400,33 @@ class ArchiveStore:
                 return cand
             i += 1
 
-    def import_bytes(self, relative_name: str, data: bytes, project: str, year: str | None = None) -> str:
+    def resolve_import_dir(self, project: str, year: str | None, under: str = "") -> Path:
+        """导入落点目录。
+
+        - 无 under：项目/年份
+        - under 含年份段：项目/2026/…
+        - under 为业务夹：项目/业务夹（与年份平级，不塞进 2026）
+        """
+        project = (project or "未分类").strip() or "未分类"
+        year = (year or str(datetime.now().year)).strip()
+        under = (under or "").replace("\\", "/").strip("/")
+        if not under:
+            return self.root / project / year
+        parts = [p for p in under.split("/") if p]
+        if parts and parts[0] == project:
+            parts = parts[1:]
+        if not parts:
+            return self.root / project / year
+        return (self.root / project).joinpath(*parts)
+
+    def import_bytes(
+        self,
+        relative_name: str,
+        data: bytes,
+        project: str,
+        year: str | None = None,
+        under: str = "",
+    ) -> str:
         """浏览器上传：relative_name 可为 folder/sub/a.pdf。"""
         self.ensure_layout()
         project = (project or "未分类").strip() or "未分类"
@@ -271,7 +434,7 @@ class ArchiveStore:
         rel_name = relative_name.replace("\\", "/").lstrip("/").lstrip(".")
         if not rel_name or ".." in rel_name.split("/"):
             raise ValueError("非法文件名")
-        dest = self.root / project / year / Path(rel_name)
+        dest = self.resolve_import_dir(project, year, under) / Path(rel_name)
         dest.parent.mkdir(parents=True, exist_ok=True)
         dest = self._unique_dest(dest)
         dest.write_bytes(data)
@@ -284,10 +447,7 @@ class ArchiveStore:
         self.ensure_layout()
         project = (project or "未分类").strip() or "未分类"
         year = (year or str(datetime.now().year)).strip()
-        dest_dir = self.root / project / year
-        under = (under or "").replace("\\", "/").strip("/")
-        if under:
-            dest_dir = dest_dir / Path(under)
+        dest_dir = self.resolve_import_dir(project, year, under)
         dest_dir.mkdir(parents=True, exist_ok=True)
         dest = self._unique_dest(dest_dir / src.name)
         shutil.copy2(src, dest)
@@ -307,18 +467,25 @@ class ArchiveStore:
             n += sum(1 for name in filenames if not name.startswith("."))
         return n
 
+    def _normalize_under(self, project: str, year: str, under: str) -> str:
+        """只剥重复项目名，保留业务夹路径（可与年份平级）。"""
+        under = (under or "").replace("\\", "/").strip("/")
+        if not under:
+            return ""
+        parts = [p for p in under.split("/") if p]
+        if parts and parts[0] == project:
+            parts = parts[1:]
+        return "/".join(parts)
+
     def import_folder(
         self,
         src_dir: Path,
         project: str,
         year: str | None = None,
         on_progress=None,
+        under: str = "",
     ) -> list[str]:
-        """整夹导入，保持文件夹形态：
-
-        - 若项目为「未分类」/空：以文件夹名作为项目 → 文件夹名/年份/内部相对路径
-        - 否则：项目/年份/文件夹名/内部相对路径
-        """
+        """整夹导入。有 under 时落到该业务夹下，不再强行进年份。"""
         self.ensure_layout()
         src_dir = src_dir.resolve()
         if not src_dir.is_dir():
@@ -326,12 +493,15 @@ class ArchiveStore:
         folder_name = src_dir.name.strip() or "导入文件夹"
         year = (year or str(datetime.now().year)).strip()
         project = (project or "未分类").strip() or "未分类"
-        # 未指定项目时，文件夹本身就是项目，避免打散进「未分类」
-        if project in ("未分类", "全部"):
+        under = (under or "").replace("\\", "/").strip("/")
+
+        if under:
+            nest_base = self.resolve_import_dir(project, year, under) / folder_name
+        elif project in ("未分类", "全部"):
             project = folder_name
-            nest_prefix = ""
+            nest_base = self.root / project / year
         else:
-            nest_prefix = folder_name
+            nest_base = self.root / project / year / folder_name
 
         total = self.count_importable_files(src_dir)
         imported: list[str] = []
@@ -350,12 +520,14 @@ class ArchiveStore:
                     rel_inside = src.relative_to(src_dir)
                 except ValueError:
                     continue
-                parent = rel_inside.parent.as_posix()
-                if nest_prefix:
-                    under_dir = nest_prefix if parent in ("", ".") else f"{nest_prefix}/{parent}"
-                else:
-                    under_dir = "" if parent in ("", ".") else parent
-                imported.append(self.import_file(src, project, year, under=under_dir))
+                dest = nest_base / rel_inside
+                dest.parent.mkdir(parents=True, exist_ok=True)
+                dest = self._unique_dest(dest)
+                shutil.copy2(src, dest)
+                rel = self.rel_of(dest)
+                if not self._meta_path(rel).exists():
+                    self.save_meta(Meta.empty(rel))
+                imported.append(rel)
                 done += 1
                 if on_progress:
                     on_progress(done, total, name)
@@ -430,6 +602,175 @@ class ArchiveStore:
         year = (year or str(datetime.now().year)).strip()
         name = Path(rel).name
         return self.move_to_rel(rel, f"{project}/{year}/{name}")
+
+    def move_folder_into(self, src_prefix: str, dest_prefix: str) -> dict:
+        """把源文件夹整夹挪到目标文件夹里面，保留夹名与内部结构。
+
+        例：src=地质/2026/w23082…  dest=地质/2026/完成的钻孔导入
+        → 地质/2026/完成的钻孔导入/w23082…/…
+        """
+        src_prefix = src_prefix.replace("\\", "/").strip("/")
+        dest_prefix = dest_prefix.replace("\\", "/").strip("/")
+        if not src_prefix or not dest_prefix:
+            raise ValueError("缺少源或目标文件夹")
+        if src_prefix == dest_prefix or dest_prefix.startswith(src_prefix + "/"):
+            raise ValueError("不能移入自身或其子夹")
+
+        src_parts = [p for p in src_prefix.split("/") if p]
+        folder_name = src_parts[-1]
+        target_root = f"{dest_prefix}/{folder_name}"
+        # 已经正好在目标下（dest/夹名）才算到位；深层子路径仍可上移到平级
+        if src_prefix == target_root:
+            return {
+                "moved": [],
+                "count": 0,
+                "errors": [],
+                "prefix": src_prefix,
+                "target": target_root,
+            }
+
+        entries = self.entries_under(src_prefix)
+        # 空夹：只挪目录占位
+        if not entries:
+            src_dir = self.absolute(src_prefix)
+            dest_dir = self.absolute(target_root)
+            if src_dir.is_dir():
+                dest_dir.parent.mkdir(parents=True, exist_ok=True)
+                if dest_dir.exists():
+                    raise ValueError(f"目标已存在：{target_root}")
+                shutil.move(str(src_dir), str(dest_dir))
+                keep = dest_dir / FOLDER_KEEP
+                if not keep.exists():
+                    keep.write_text("", encoding="utf-8")
+                return {
+                    "moved": [{"from": src_prefix, "to": target_root}],
+                    "count": 1,
+                    "errors": [],
+                    "prefix": src_prefix,
+                    "target": target_root,
+                }
+            raise FileNotFoundError(f"文件夹不存在：{src_prefix}")
+
+        moved = []
+        errors = []
+        for e in entries:
+            try:
+                under = e.path[len(src_prefix) :].lstrip("/")
+                target = f"{target_root}/{under}" if under else target_root
+                if target == e.path:
+                    continue
+                new_rel = self.move_to_rel(e.path, target)
+                moved.append({"from": e.path, "to": new_rel})
+            except Exception as exc:
+                errors.append(f"{e.path}: {exc}")
+
+        try:
+            src_dir = self.absolute(src_prefix)
+            if src_dir.is_dir():
+                for dirpath, _dn, filenames in os.walk(src_dir, topdown=False):
+                    p = Path(dirpath)
+                    for name in filenames:
+                        if name.startswith(".") or name == FOLDER_KEEP:
+                            try:
+                                (p / name).unlink(missing_ok=True)
+                            except Exception:
+                                pass
+                    try:
+                        if p.exists() and not any(p.iterdir()):
+                            p.rmdir()
+                    except Exception:
+                        pass
+                self._cleanup_empty_parents(src_dir.parent if not src_dir.exists() else src_dir)
+        except Exception:
+            pass
+
+        return {
+            "moved": moved,
+            "count": len(moved),
+            "errors": errors,
+            "prefix": src_prefix,
+            "target": target_root,
+        }
+
+    def rename_folder(self, prefix: str, new_name: str) -> dict:
+        """只改夹名，位置与内部结构不变。"""
+        prefix = prefix.replace("\\", "/").strip("/")
+        new_name = (new_name or "").strip()
+        if not prefix:
+            raise ValueError("缺少文件夹路径")
+        if not new_name:
+            raise ValueError("新名称不能为空")
+        if any(ch in new_name for ch in '\\/:*?"<>|'):
+            raise ValueError("名称不能包含 \\ / : * ? \" < > |")
+        if new_name in (".", "..") or new_name.startswith("."):
+            raise ValueError("非法文件夹名")
+
+        parts = [p for p in prefix.split("/") if p]
+        old_name = parts[-1]
+        if old_name == new_name:
+            return {"renamed": [], "count": 0, "errors": [], "prefix": prefix, "target": prefix}
+
+        parent = "/".join(parts[:-1])
+        target_root = f"{parent}/{new_name}" if parent else new_name
+        src_dir = self.absolute(prefix)
+        dest_dir = self.absolute(target_root)
+        if not src_dir.is_dir():
+            raise FileNotFoundError(f"文件夹不存在：{prefix}")
+        if dest_dir.exists():
+            raise ValueError(f"已存在同名文件夹：{new_name}")
+
+        entries = self.entries_under(prefix)
+        if not entries:
+            dest_dir.parent.mkdir(parents=True, exist_ok=True)
+            shutil.move(str(src_dir), str(dest_dir))
+            keep = dest_dir / FOLDER_KEEP
+            if not keep.exists():
+                keep.write_text("", encoding="utf-8")
+            return {
+                "renamed": [{"from": prefix, "to": target_root}],
+                "count": 1,
+                "errors": [],
+                "prefix": prefix,
+                "target": target_root,
+            }
+
+        moved = []
+        errors = []
+        for e in entries:
+            try:
+                under = e.path[len(prefix) :].lstrip("/")
+                target = f"{target_root}/{under}" if under else target_root
+                new_rel = self.move_to_rel(e.path, target)
+                moved.append({"from": e.path, "to": new_rel})
+            except Exception as exc:
+                errors.append(f"{e.path}: {exc}")
+
+        try:
+            if src_dir.is_dir():
+                for dirpath, _dn, filenames in os.walk(src_dir, topdown=False):
+                    p = Path(dirpath)
+                    for name in filenames:
+                        if name.startswith(".") or name == FOLDER_KEEP:
+                            try:
+                                (p / name).unlink(missing_ok=True)
+                            except Exception:
+                                pass
+                    try:
+                        if p.exists() and not any(p.iterdir()):
+                            p.rmdir()
+                    except Exception:
+                        pass
+                self._cleanup_empty_parents(src_dir.parent if not src_dir.exists() else src_dir)
+        except Exception:
+            pass
+
+        return {
+            "renamed": moved,
+            "count": len(moved),
+            "errors": errors,
+            "prefix": prefix,
+            "target": target_root,
+        }
 
     def archive_folder(self, prefix: str, project: str, year: str | None = None) -> dict:
         """整夹归档到 项目/年份/夹名/…，保持夹内相对结构。
@@ -521,8 +862,74 @@ class ArchiveStore:
                 errors.append(f"{pref}: {exc}")
         return {"folders": results, "count": total_moved, "errors": errors}
 
+    def folder_tags_map(self, prefixes: list[str] | None = None) -> dict[str, list[str]]:
+        """读取若干文件夹上的标签（有标签的才返回）。"""
+        out: dict[str, list[str]] = {}
+        paths = prefixes if prefixes is not None else self.list_folders()
+        for pref in paths:
+            pref = str(pref).replace("\\", "/").strip("/")
+            if not pref:
+                continue
+            tags = self.load_meta(pref).tags
+            if tags:
+                out[pref] = list(tags)
+        return out
+
+    def set_folder_tags(self, prefix: str, tags: list[str], sync: bool = True) -> dict:
+        """给文件夹打标签；sync=True 时合并到夹下全部文件。"""
+        prefix = prefix.replace("\\", "/").strip("/")
+        if not prefix or prefix.startswith(".archive"):
+            raise ValueError("非法文件夹路径")
+        try:
+            folder = self.absolute(prefix)
+        except ValueError as exc:
+            raise ValueError("非法路径") from exc
+        if not folder.exists() or not folder.is_dir():
+            raise FileNotFoundError(f"文件夹不存在：{prefix}")
+
+        clean = []
+        seen = set()
+        for t in tags or []:
+            t = str(t).strip()
+            if not t or t in seen:
+                continue
+            seen.add(t)
+            clean.append(t)
+
+        meta = self.load_meta(prefix)
+        meta.path = prefix
+        meta.tags = clean
+        self.save_meta(meta)
+
+        synced = 0
+        errors: list[str] = []
+        if sync and clean:
+            for e in self.entries_under(prefix):
+                try:
+                    fm = self.load_meta(e.path)
+                    before = list(fm.tags)
+                    for t in clean:
+                        if t not in fm.tags:
+                            fm.tags.append(t)
+                    if fm.tags != before:
+                        self.save_meta(fm)
+                        synced += 1
+                except Exception as exc:
+                    errors.append(f"{e.path}: {exc}")
+        elif sync and not clean:
+            # 清空夹标签时不同步删文件标签，避免误伤
+            pass
+
+        return {
+            "prefix": prefix,
+            "tags": clean,
+            "synced": synced,
+            "file_count": len(self.entries_under(prefix)),
+            "errors": errors,
+        }
+
     def delete_folder(self, prefix: str) -> dict:
-        """删除某相对目录下全部归档文件。"""
+        """删除某相对目录下全部归档文件（含空夹占位 .keep）。"""
         prefix = prefix.replace("\\", "/").strip("/")
         if not prefix or prefix.startswith(".archive"):
             raise ValueError("非法文件夹路径")
@@ -538,17 +945,25 @@ class ArchiveStore:
         try:
             src_dir = self.absolute(prefix)
             if src_dir.is_dir():
-                # 再清一遍空目录树
                 for dirpath, dirnames, filenames in os.walk(src_dir, topdown=False):
                     p = Path(dirpath)
+                    for name in filenames:
+                        # 清掉占位与隐藏文件，否则空夹删不掉
+                        if name.startswith(".") or name == FOLDER_KEEP:
+                            try:
+                                (p / name).unlink(missing_ok=True)
+                            except Exception as exc:
+                                errors.append(f"{p / name}: {exc}")
                     try:
-                        if not any(p.iterdir()):
+                        if p.exists() and p.is_dir() and not any(p.iterdir()):
                             p.rmdir()
+                            if self.rel_of(p) not in deleted:
+                                deleted.append(self.rel_of(p))
                     except Exception:
                         pass
-                self._cleanup_empty_parents(src_dir.parent)
-        except Exception:
-            pass
+                self._cleanup_empty_parents(src_dir.parent if not src_dir.exists() else src_dir)
+        except Exception as exc:
+            errors.append(str(exc))
         return {"deleted": deleted, "count": len(deleted), "errors": errors}
 
     @staticmethod
@@ -595,10 +1010,22 @@ class ArchiveStore:
             return None
         return None
 
+    def _preferred_projects(self, entries: list[Entry]) -> list[str]:
+        """可用的正式项目：登记项目 ∪ 库内项目，按文件数优先。"""
+        counts: dict[str, int] = {}
+        for e in entries:
+            if e.project and e.project != "未分类":
+                counts[e.project] = counts.get(e.project, 0) + 1
+        for p in self._load_registered_projects():
+            if p and p != "未分类":
+                counts.setdefault(p, 0)
+        return sorted(counts.keys(), key=lambda n: (-counts.get(n, 0), n.lower()))
+
     def suggest_organize(self, only_messy: bool = True) -> list[dict]:
-        """预览智能整理：优先整夹建议，其余按单文件。"""
+        """预览智能整理：未分类必须提出去；已有标签/已在正式项目下的不碰。"""
         entries = self.scan()
-        known = sorted({e.project for e in entries if e.project})
+        known = sorted({e.project for e in entries if e.project} | set(self._load_registered_projects()))
+        preferred = self._preferred_projects(entries)
         suggestions: list[dict] = []
 
         # 1) 整夹：同一子夹下的文件合并成一条「文件夹归档」
@@ -612,23 +1039,28 @@ class ArchiveStore:
         for pref, group in by_folder.items():
             if len(group) < 2:
                 continue
+            # 夹内若全部已有标签，整夹也不整理
+            if all(e.tags for e in group):
+                continue
             parts = pref.split("/")
             folder_name = parts[2] if len(parts) >= 3 else parts[0]
             from_proj = parts[0]
             from_year = parts[1] if len(parts) > 1 else ""
-            # 夹名像项目名，或目前在未分类 → 建议整夹归档到夹名项目
             to_proj = folder_name if from_proj in ("", "未分类") else from_proj
-            # 若夹名命中已有项目，优先用已有项目
             for p in sorted(known, key=len, reverse=True):
                 if p != "未分类" and (p in folder_name or folder_name in p):
                     to_proj = p
                     break
+            if to_proj in ("", "未分类") and preferred:
+                to_proj = preferred[0]
             years = [self.guess_year(e.name, e.mtime) for e in group]
             to_year = max(set(years), key=years.count) if years else str(datetime.now().year)
             if from_year and from_year.isdigit():
                 to_year = from_year
             messy = from_proj in ("", "未分类") or to_proj != from_proj
             if only_messy and not messy:
+                continue
+            if to_proj in ("", "未分类"):
                 continue
             if to_proj == from_proj and to_year == from_year:
                 continue
@@ -648,7 +1080,7 @@ class ArchiveStore:
             for e in group:
                 covered.add(e.path)
 
-        # 2) 散落单文件：已有标签的一律不整理；不做「仅补标签」
+        # 2) 散落单文件：已有标签跳过；未分类必须建议挪到正式项目
         for e in entries:
             if e.path in covered:
                 continue
@@ -656,17 +1088,13 @@ class ArchiveStore:
                 continue
             proj = self.guess_project(e.path, e.name, known)
             year = self.guess_year(e.name, e.mtime)
-            # 已在正确项目/年份下（含嵌套子夹）→ 不打散、不建议挪动
-            already_placed = (
-                e.project == proj
-                and e.year == year
-                and e.project not in ("", "未分类")
-                and bool(e.year)
-            )
-            if already_placed:
+            if proj in ("", "未分类") and preferred:
+                proj = preferred[0]
+            # 已在正式项目下 → 不整理
+            if e.project not in ("", "未分类") and e.year and e.project == proj:
                 continue
-            target = f"{proj}/{year}/{e.name}".replace("\\", "/")
-            need_move = e.path != target
+            if proj in ("", "未分类"):
+                continue
             messy = (
                 e.project in ("", "未分类")
                 or not e.year
@@ -675,7 +1103,8 @@ class ArchiveStore:
             )
             if only_messy and not messy:
                 continue
-            if not need_move:
+            target = f"{proj}/{year}/{e.name}".replace("\\", "/")
+            if e.path == target:
                 continue
             suggestions.append({
                 "kind": "file",

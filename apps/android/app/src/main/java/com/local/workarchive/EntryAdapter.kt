@@ -1,7 +1,7 @@
 package com.local.workarchive
 
-import android.graphics.Color
 import android.view.LayoutInflater
+import android.view.View
 import android.view.ViewGroup
 import androidx.recyclerview.widget.RecyclerView
 import com.local.workarchive.databinding.ItemEntryBinding
@@ -26,26 +26,25 @@ class EntryAdapter(
     override fun getItemCount(): Int = items.size
 
     override fun onBindViewHolder(holder: VH, position: Int) {
-        holder.bind(items[position])
-    }
-
-    private fun typeColor(name: String): Int {
-        val lower = name.lowercase()
-        return when {
-            lower.endsWith(".pdf") -> Color.parseColor("#B54A3C")
-            lower.endsWith(".doc") || lower.endsWith(".docx") || lower.endsWith(".txt") || lower.endsWith(".md") ->
-                Color.parseColor("#2F5F9E")
-            lower.endsWith(".xls") || lower.endsWith(".xlsx") || lower.endsWith(".csv") ->
-                Color.parseColor("#2F6B45")
-            else -> Color.parseColor("#6A5A4A")
-        }
+        holder.bind(items[position], position)
     }
 
     inner class VH(private val binding: ItemEntryBinding) : RecyclerView.ViewHolder(binding.root) {
-        fun bind(item: ArchiveEntry) {
+        fun bind(item: ArchiveEntry, position: Int) {
             val fav = if (item.favorite) " ★" else ""
+            if (item.isFolder) {
+                binding.txtIndex.text = "夹"
+                binding.btnOpen.text = "进入"
+                binding.txtPath.text = "文件夹"
+            } else {
+                binding.txtIndex.text = String.format("%02d", position + 1)
+                binding.btnOpen.text = "打开"
+                val shortPath = item.path
+                    .removePrefix(item.project + "/")
+                    .ifBlank { item.path }
+                binding.txtPath.text = shortPath
+            }
             binding.txtName.text = item.name + fav
-            binding.txtPath.text = item.path
             val tagText = buildString {
                 if (item.tags.isNotEmpty()) append(item.tags.joinToString(" · "))
                 if (item.note.isNotBlank()) {
@@ -54,11 +53,14 @@ class EntryAdapter(
                 }
             }
             binding.txtTags.text = tagText
-            binding.barType.setBackgroundColor(typeColor(item.name))
+            binding.txtTags.visibility = if (tagText.isBlank()) View.GONE else View.VISIBLE
+            binding.btnOpen.setOnClickListener { onClick(item) }
             binding.root.setOnClickListener { onClick(item) }
             binding.root.setOnLongClickListener {
-                onLongClick(item)
-                true
+                if (!item.isFolder) {
+                    onLongClick(item)
+                    true
+                } else false
             }
         }
     }

@@ -1,4 +1,12 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <color name="ic_launcher_background">#0F6B5C</color>
+    <color name="ic_launcher_background">#2F4F6B</color>
+    <color name="c_bg">#F7F5F1</color>
+    <color name="c_ink">#1A2229</color>
+    <color name="c_mute">#7A8792</color>
+    <color name="c_blue">#2F4F6B</color>
+    <color name="c_blue_deep">#243E56</color>
+    <color name="c_line">#E4E8EC</color>
+    <color name="c_dot">#DCE8F2</color>
+    <color name="c_white">#FFFFFF</color>
 </resources>

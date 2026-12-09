@@ -1,7 +1,10 @@
 const $ = (id) => document.getElementById(id);
 
 let allEntries = [];
+let allFolders = []; // 磁盘上的文件夹路径（含空夹）
+let allFolderTags = {}; // { "地质/完成的钻孔导入": ["钻孔", ...] }
 let projects = [];
+let folderTagKey = "";
 let activeProject = ""; // "" = 全部
 let activeFilter = "all"; // all | fav | pdf | week
 let editingPath = "";
@@ -10,6 +13,8 @@ let pendingBrowserFiles = []; // File objects from <input type=file>
 let filterTimer = null;
 let expandedFolders = new Set(); // 展开的文件夹分组
 let folderArchiveKey = ""; // 正在归档的文件夹前缀
+let mkdirParentKey = ""; // 在某夹下新建子夹时的上级
+let importUnder = ""; // 导入目标夹（完整相对路径，如 地质/2026/某夹）
 
 function setStatus(msg) {
   $("status").textContent = msg;
@@ -84,7 +89,7 @@ async function loadConfig() {
   let root = data.archive_root || "";
   if (!root) {
     // 常见默认路径提示
-    $("rootInput").placeholder = "例如 C:\\Users\\PC\\Nutstore\\工作归档";
+    $("rootInput").placeholder = "例如 D:\\我的坚果云\\工作归档";
   } else {
     $("rootInput").value = root;
   }
@@ -95,9 +100,20 @@ async function loadConfig() {
     : data.archive_root
       ? "目录无效，点击设置"
       : "未连接 · 点这里设置";
+  const phones = data.phone_urls || [];
+  const phone = phones[0] || "";
   $("rootHint").textContent = data.exists
-    ? "已连接。点右上角「导入」即可归档资料。"
+    ? (phone
+        ? `已连接。手机 App 填：${phone}（同 WiFi，只读下载，不必装坚果云）`
+        : "已连接。点右上角「导入」即可归档资料。")
     : "还没连上。点「一键连接坚果云」或浏览选择「工作归档」。";
+  if (phone) $("rootHint").title = phones.join("\n");
+  const phoneBox = $("phoneUrls");
+  if (phoneBox) {
+    phoneBox.textContent = phones.length
+      ? phones.join("  ·  ")
+      : "未检测到局域网 IP。确认电脑已联网，服务监听 0.0.0.0。";
+  }
   if (!data.exists) {
     $("setupBox").classList.remove("hidden");
     $("dropZone").classList.add("hidden");
@@ -134,17 +150,34 @@ function spineLabel(name) {
   return s.slice(0, 10) + "…";
 }
 
+function visibleProjects() {
+  // 空「未分类」不占书脊
+  return (projects || []).filter((p) => {
+    if (p !== "未分类") return true;
+    const hasFile = (allEntries || []).some((e) => (e.project || "") === "未分类");
+    const hasFolder = (allFolders || []).some(
+      (f) => f === "未分类" || String(f).startsWith("未分类/"),
+    );
+    return hasFile || hasFolder;
+  });
+}
+
 function renderSpines() {
   const box = $("spines");
-  const items = [{ name: "全部", key: "" }, ...projects.map((p) => ({ name: p, key: p }))];
+  const shown = visibleProjects();
+  if (activeProject === "未分类" && !shown.includes("未分类")) {
+    activeProject = "";
+  }
+  const items = [{ name: "全部", key: "" }, ...shown.map((p) => ({ name: p, key: p }))];
   box.innerHTML = items
     .map((p, i) => {
       const on = activeProject === p.key ? "on" : "";
       const tone = i % 6;
       const label = spineLabel(p.name);
+      const tip = p.key ? `${p.name}（右键或双击改名）` : p.name;
       return `<button type="button" class="spine ${on}" data-tone="${tone}" data-project="${escapeAttr(
         p.key,
-      )}" title="${escapeAttr(p.name)}">${escapeHtml(label)}</button>`;
+      )}" title="${escapeAttr(tip)}">${escapeHtml(label)}</button>`;
     })
     .join("");
 }
@@ -226,8 +259,27 @@ function collectTreeStats(node) {
   return { count, size };
 }
 
-/** 按真实目录建树：地质/2026/夹/轨迹/文件 → 夹 → 轨迹 → 文件 */
-function buildEntryTree(entries) {
+function ensureTreeDir(root, proj, year, dirParts) {
+  let node = root;
+  for (let i = 0; i < dirParts.length; i++) {
+    const name = dirParts[i];
+    const fullKey = [proj, year, ...dirParts.slice(0, i + 1)].filter(Boolean).join("/");
+    if (!node.children.has(fullKey)) {
+      node.children.set(fullKey, {
+        name,
+        key: fullKey,
+        children: new Map(),
+        files: [],
+        virtual: false,
+      });
+    }
+    node = node.children.get(fullKey);
+  }
+  return node;
+}
+
+/** 按真实目录建树：地质/2026/夹/轨迹/文件 → 夹 → 轨迹 → 文件；空夹也会出现 */
+function buildEntryTree(entries, folderPaths = []) {
   const root = { name: "", key: "", children: new Map(), files: [] };
   for (const e of entries) {
     const rel = relPartsOf(e);
@@ -238,9 +290,9 @@ function buildEntryTree(entries) {
       continue;
     }
     if (rel.length === 1) {
-      // 直接落在 项目/年份/ 下的散文件：挂到「项目 · 年份」虚拟夹，避免和子树混在一起
+      // 直接落在 项目/年份/ 下的散文件：只按年份成夹
       const bucketKey = year ? `${proj}/${year}` : proj;
-      const bucketName = year ? `${proj} · ${year}` : proj;
+      const bucketName = year || proj || "未分类";
       if (!root.children.has(bucketKey)) {
         root.children.set(bucketKey, {
           name: bucketName,
@@ -253,23 +305,31 @@ function buildEntryTree(entries) {
       root.children.get(bucketKey).files.push(e);
       continue;
     }
-    let node = root;
     const dirs = rel.slice(0, -1);
-    for (let i = 0; i < dirs.length; i++) {
-      const name = dirs[i];
-      const fullKey = [proj, year, ...dirs.slice(0, i + 1)].filter(Boolean).join("/");
-      if (!node.children.has(fullKey)) {
-        node.children.set(fullKey, {
-          name,
-          key: fullKey,
+    const node = ensureTreeDir(root, proj, year, dirs);
+    node.files.push(e);
+  }
+  // 合并空文件夹（无文件时仍显示树节点）；年份夹也建出来
+  for (const fp of folderPaths || []) {
+    const parts = String(fp).split("/").filter(Boolean);
+    if (parts.length < 2) continue;
+    const proj = parts[0];
+    if (activeProject && proj !== activeProject) continue;
+    if (parts[1] && /^\d{4}$/.test(parts[1])) {
+      const yearKey = `${proj}/${parts[1]}`;
+      if (!root.children.has(yearKey)) {
+        root.children.set(yearKey, {
+          name: parts[1],
+          key: yearKey,
           children: new Map(),
           files: [],
-          virtual: false,
+          virtual: true,
         });
       }
-      node = node.children.get(fullKey);
+      if (parts.length > 2) ensureTreeDir(root, proj, parts[1], parts.slice(2));
+    } else {
+      ensureTreeDir(root, proj, "", parts.slice(1));
     }
-    node.files.push(e);
   }
   return root;
 }
@@ -317,16 +377,40 @@ function renderFolderNode(node, depth, forceOpen) {
   const archiveBtn = stillLoose
     ? `<button type="button" data-folder-act="archive" data-folder-key="${escapeAttr(node.key)}" data-folder-title="${escapeAttr(node.name)}">归档</button>`
     : "";
-  // 已归档：删除收进 ⋯，默认只留展开，书架保持安静
-  const moreBtn = node.virtual
+  // 年份虚夹 / 真实夹都可以在下面建子夹
+  const canMkdir =
+    !!parts[0] &&
+    parts[0] !== "全部" &&
+    (node.virtual
+      ? parts.length >= 2 && /^\d{4}$/.test(parts[1])
+      : true);
+  // 对外只留两条主操作：从电脑「导入」、库内「移到」；其余进 ⋯
+  const importHereBtn = canMkdir
+    ? `<button type="button" class="btn-folder-primary" data-folder-act="import-here" data-folder-key="${escapeAttr(node.key)}" data-folder-title="${escapeAttr(node.name)}">导入</button>`
+    : "";
+  const moveBtn = node.virtual
     ? ""
-    : `<div class="more-wrap folder-more">
+    : `<button type="button" class="btn-folder-primary" data-folder-act="move-to" data-folder-key="${escapeAttr(node.key)}" data-folder-title="${escapeAttr(node.name)}">移到</button>`;
+  const mkdirItem = canMkdir
+    ? `<button type="button" data-folder-act="mkdir" data-folder-key="${escapeAttr(node.key)}" data-folder-title="${escapeAttr(node.name)}">新建子夹</button>`
+    : "";
+  const tagItem = node.virtual
+    ? ""
+    : `<button type="button" data-folder-act="tags" data-folder-key="${escapeAttr(node.key)}" data-folder-title="${escapeAttr(node.name)}">标签</button>`;
+  const renameItem = node.virtual
+    ? ""
+    : `<button type="button" data-folder-act="rename" data-folder-key="${escapeAttr(node.key)}" data-folder-title="${escapeAttr(node.name)}">改名</button>`;
+  const deleteItem = node.virtual
+    ? ""
+    : `<button type="button" class="btn-danger" data-folder-act="delete" data-folder-key="${escapeAttr(node.key)}" data-folder-title="${escapeAttr(node.name)}" data-folder-count="${stats.count}">删除整夹</button>`;
+  const moreInner = `${mkdirItem}${tagItem}${promoteBtn}${archiveBtn}${renameItem}${deleteItem}`;
+  const moreBtn = moreInner
+    ? `<div class="more-wrap folder-more">
         <button type="button" class="btn-more" data-folder-act="more" aria-label="更多">⋯</button>
-        <div class="more-menu" hidden>
-          <button type="button" class="btn-danger" data-folder-act="delete" data-folder-key="${escapeAttr(node.key)}" data-folder-title="${escapeAttr(node.name)}" data-folder-count="${stats.count}">删除整夹</button>
-        </div>
-      </div>`;
-  const folderActions = `${promoteBtn}${archiveBtn}${moreBtn}`;
+        <div class="more-menu" hidden>${moreInner}</div>
+      </div>`
+    : "";
+  const folderActions = `${importHereBtn}${moveBtn}${moreBtn}`;
   const childFolders = [...node.children.values()].sort((a, b) =>
     a.name.localeCompare(b.name, "zh"),
   );
@@ -335,8 +419,11 @@ function renderFolderNode(node, depth, forceOpen) {
     ...node.files.map((f) => renderFileItem(f, { compact: true })),
   ].join("");
   const nestClass = depth > 0 ? "folder-nested" : "";
+  const selected = importUnder === node.key ? " folder-selected" : "";
+  const fTags = allFolderTags[node.key] || [];
+  const tagChips = fTags.map((t) => `<span class="tag">${escapeHtml(t)}</span>`).join("");
   return `
-    <section class="folder ${nestClass} ${open ? "open" : ""}" data-folder="${escapeAttr(node.key)}">
+    <section class="folder ${nestClass}${selected} ${open ? "open" : ""}" data-folder="${escapeAttr(node.key)}">
       <header class="folder-head" data-act-folder="${escapeAttr(node.key)}">
         <div class="folder-mark" aria-hidden="true"></div>
         <div>
@@ -344,6 +431,7 @@ function renderFolderNode(node, depth, forceOpen) {
           <div class="meta">${stats.count} 个文件 · ${fmtSize(stats.size)}${
             underUnsorted ? " · 仍在未分类" : ""
           }</div>
+          ${tagChips ? `<div class="chips">${tagChips}</div>` : ""}
         </div>
         <div class="folder-side">
           <div class="folder-actions">${folderActions}</div>
@@ -363,6 +451,23 @@ function renderTree(root, forceOpen) {
   return parts.join("");
 }
 
+/** 剪掉当前视图下 0 个文件的夹（检索时空壳特别吵） */
+function pruneEmptyFolders(node, { keepImportPath = true } = {}) {
+  for (const [k, child] of [...node.children.entries()]) {
+    pruneEmptyFolders(child, { keepImportPath });
+    const st = collectTreeStats(child);
+    if (st.count > 0) continue;
+    if (
+      keepImportPath &&
+      importUnder &&
+      (importUnder === child.key || importUnder.startsWith(child.key + "/"))
+    ) {
+      continue; // 刚选定的导入目标空夹先留着
+    }
+    node.children.delete(k);
+  }
+}
+
 function autoExpandTree(tree) {
   const walk = (n) => {
     if (n.key) expandedFolders.add(n.key);
@@ -374,51 +479,366 @@ function autoExpandTree(tree) {
 function renderList() {
   const entries = filteredEntries();
   const box = $("list");
-  if (!allEntries.length) {
-    box.innerHTML = rootReady
-      ? '<div class="empty">库是空的。点右上角「导入」，大文件夹请用「浏览文件夹」。</div>'
-      : '<div class="empty">还没连接归档目录。请先点上方「一键连接坚果云」。连上后才能导入。</div>';
-  } else if (!entries.length) {
-    box.innerHTML = '<div class="empty">没有匹配结果。试试换个关键词，或点左侧「全部」。</div>';
-  } else {
-    const searching = !!$("q").value.trim();
-    // 「全部」按书脊分段，恢复项目语境
-    if (!activeProject) {
-      const byProj = new Map();
-      for (const e of entries) {
-        const p = e.project || "未分类";
-        if (!byProj.has(p)) byProj.set(p, []);
-        byProj.get(p).push(e);
+  const searching = !!$("q").value.trim();
+  const projectFolders = (p) =>
+    (allFolders || []).filter((f) => f === p || f.startsWith(p + "/"));
+
+  if (!rootReady) {
+    box.innerHTML = '<div class="empty">还没连接归档目录。请先点上方「一键连接坚果云」。连上后才能导入。</div>';
+  } else if (!allEntries.length && !allFolders.length) {
+    box.innerHTML =
+      '<div class="empty">库是空的。点左侧「＋」建项目，或点「导入」归档资料。</div>';
+  } else if (!activeProject) {
+    const byProj = new Map();
+    for (const e of entries) {
+      const p = e.project || "未分类";
+      if (!byProj.has(p)) byProj.set(p, []);
+      byProj.get(p).push(e);
+    }
+    // 检索时：不要只因空夹硬塞进项目段
+    if (!searching) {
+      for (const f of allFolders || []) {
+        const p = String(f).split("/")[0];
+        if (p && !byProj.has(p)) byProj.set(p, []);
       }
-      const order = [
-        ...projects.filter((p) => byProj.has(p)),
-        ...[...byProj.keys()].filter((p) => !projects.includes(p)),
-      ];
-      const chunks = [];
-      for (const p of order) {
-        const list = byProj.get(p) || [];
-        if (!list.length) continue;
-        const tree = buildEntryTree(list);
-        if (searching) autoExpandTree(tree);
-        chunks.push(`<div class="section-head">${escapeHtml(p)}</div>${renderTree(tree, searching)}`);
-      }
-      box.innerHTML = chunks.join("");
-    } else {
-      const tree = buildEntryTree(entries);
+    }
+    const order = [
+      ...projects.filter((p) => byProj.has(p)),
+      ...[...byProj.keys()].filter((p) => !projects.includes(p)),
+    ];
+    const chunks = [];
+    for (const p of order) {
+      const list = byProj.get(p) || [];
+      const folders = searching
+        ? projectFolders(p).filter((f) =>
+            list.some((e) => e.path === f || e.path.startsWith(f + "/")),
+          )
+        : projectFolders(p);
+      if (!list.length && (searching || !folders.length)) continue;
+      const tree = buildEntryTree(list, folders);
+      if (searching) pruneEmptyFolders(tree);
       if (searching) autoExpandTree(tree);
-      box.innerHTML = renderTree(tree, searching);
+      const body = renderTree(tree, searching);
+      if (!body) continue;
+      chunks.push(`<div class="section-head">${escapeHtml(p)}</div>${body}`);
+    }
+    box.innerHTML =
+      chunks.join("") ||
+      (searching
+        ? '<div class="empty">没有匹配结果。试试换个关键词，或点左侧「全部」。</div>'
+        : '<div class="empty">没有内容。</div>');
+  } else {
+    const folders = searching
+      ? projectFolders(activeProject).filter((f) =>
+          entries.some((e) => e.path === f || e.path.startsWith(f + "/")),
+        )
+      : projectFolders(activeProject);
+    if (!entries.length && (searching || !folders.length)) {
+      box.innerHTML = searching
+        ? '<div class="empty">没有匹配结果。</div>'
+        : '<div class="empty">这个项目还是空的。点上方「新建文件夹」搭树状目录，或「导入」资料。</div>';
+    } else {
+      const tree = buildEntryTree(entries, folders);
+      if (searching) pruneEmptyFolders(tree);
+      if (searching) autoExpandTree(tree);
+      const html = renderTree(tree, searching);
+      box.innerHTML =
+        html ||
+        (searching
+          ? '<div class="empty">没有匹配结果。</div>'
+          : '<div class="empty">这个项目还是空的。点上方「新建文件夹」，或「导入」资料。</div>');
     }
   }
   const favCount = allEntries.filter((e) => e.favorite).length;
   $("statsLine").textContent = `库内 ${allEntries.length} · 收藏 ${favCount} · 当前 ${entries.length}`;
   if (activeProject) $("importProject").value = activeProject;
+  updateNewFolderBtn();
+}
+
+function updateNewFolderBtn() {
+  const btn = $("btnNewFolder");
+  if (!btn) return;
+  const ok = rootReady && !!activeProject && activeProject !== "全部";
+  btn.disabled = !ok;
+  btn.title = ok ? `在「${activeProject}」下新建文件夹` : "请先点左侧某个项目书脊";
+  const hint = $("howHint");
+  if (!hint) return;
+  if (!rootReady) {
+    hint.textContent = "先连接坚果云「工作归档」。";
+  } else if (!activeProject) {
+    hint.textContent = "点左侧项目；夹上「导入」进电脑资料，「移到」挪库里的夹。";
+  } else if (importUnder) {
+    const short = importUnder.split("/").pop() || importUnder;
+    hint.textContent = `导入位置：${short}。选好来源后点「开始归档」。`;
+  } else {
+    hint.textContent = `「${activeProject}」· 导入=从电脑放进来；移到=挪已有夹。书脊右键可改名。`;
+  }
+}
+
+function syncImportPanelTitle() {
+  const titleEl = document.querySelector("#dropZone .panel-title");
+  const descEl = document.querySelector("#dropZone .panel-desc");
+  if (!titleEl) return;
+  if (importUnder) {
+    const short = importUnder.split("/").pop() || importUnder;
+    titleEl.textContent = `导入到「${short}」`;
+    if (descEl) descEl.textContent = `路径：${importUnder}`;
+  } else if (activeProject) {
+    titleEl.textContent = `导入到「${activeProject}」`;
+    if (descEl) descEl.textContent = "选来源 → 确认项目/年份 → 开始归档。";
+  } else {
+    titleEl.textContent = "导入";
+    if (descEl) descEl.textContent = "选来源 → 确认项目 → 开始归档。";
+  }
+}
+
+function startImportInto(folderKey, title) {
+  if (!folderKey) return;
+  ensureActiveProjectFromKey(folderKey);
+  const parts = String(folderKey).split("/").filter(Boolean);
+  if (parts[1] && /^\d{4}$/.test(parts[1])) {
+    $("importYear").value = parts[1];
+  } else if (!$("importYear").value.trim()) {
+    $("importYear").value = String(new Date().getFullYear());
+  }
+  importUnder = folderKey;
+  expandedFolders.add(folderKey);
+  renderSpines();
+  renderList();
+  updateNewFolderBtn();
+  $("setupBox").classList.add("hidden");
+  $("dropZone").classList.remove("hidden");
+  syncImportPanelTitle();
+  setStatus(`导入位置：${title || folderKey}。选文件夹或文件后点「开始归档」。`);
+}
+
+function openRenameDlg(key, title) {
+  if (!key) return;
+  $("renameKind").value = "folder";
+  $("renameTitle").textContent = "修改文件夹名";
+  $("renamePrefix").value = key;
+  $("renameName").value = title || key.split("/").pop() || "";
+  $("renameDesc").textContent = `当前：${title || key}。只改名字，位置不变。`;
+  $("renameDlg").showModal();
+  setTimeout(() => {
+    const inp = $("renameName");
+    inp.focus();
+    inp.select();
+  }, 30);
+}
+
+function openProjectRenameDlg(name) {
+  if (!name || name === "全部" || name === "未分类") {
+    setStatus(name === "未分类" ? "「未分类」不能改名" : "请选具体项目书脊");
+    return;
+  }
+  $("renameKind").value = "project";
+  $("renameTitle").textContent = "修改项目名（左侧书脊）";
+  $("renamePrefix").value = name;
+  $("renameName").value = name;
+  $("renameDesc").textContent = `当前书脊「${name}」。改名后夹内路径会一起更新。`;
+  $("renameDlg").showModal();
+  setTimeout(() => {
+    const inp = $("renameName");
+    inp.focus();
+    inp.select();
+  }, 30);
+}
+
+function collectMoveTargets() {
+  const set = new Set();
+  for (const p of projects || []) {
+    if (p && p !== "未分类" && p !== "全部") set.add(p);
+  }
+  for (const f of allFolders || []) {
+    if (f) set.add(f);
+  }
+  // 年份夹：来自文件路径与已有夹前缀（如 地质/2026）
+  for (const e of allEntries || []) {
+    if (e.project && e.year && /^\d{4}$/.test(String(e.year))) {
+      set.add(`${e.project}/${e.year}`);
+    }
+  }
+  for (const f of allFolders || []) {
+    const parts = String(f).split("/").filter(Boolean);
+    if (parts.length >= 2 && /^\d{4}$/.test(parts[1])) {
+      set.add(`${parts[0]}/${parts[1]}`);
+    }
+  }
+  return [...set];
+}
+
+function openMoveDlg(srcKey, srcTitle) {
+  if (!srcKey) return;
+  const destSel = $("moveDest");
+  const parentOf = srcKey.includes("/") ? srcKey.slice(0, srcKey.lastIndexOf("/")) : "";
+  const srcProj = srcKey.split("/")[0] || "";
+  // 任何已有夹都可作目标（含年份夹、项目根）
+  const options = collectMoveTargets()
+    .filter((f) => {
+      if (!f || f === srcKey) return false;
+      if (f.startsWith(srcKey + "/")) return false; // 不能移入自己的子夹
+      if (parentOf && f === parentOf) return false; // 已在此夹下，不必再选
+      return true;
+    })
+    .sort((a, b) => {
+      if (a === srcProj) return -1;
+      if (b === srcProj) return 1;
+      return a.localeCompare(b, "zh");
+    });
+  if (!options.length) {
+    setStatus("没有可选的目标文件夹。请先「新建子夹」再建目标。");
+    return;
+  }
+  $("moveSrc").value = srcKey;
+  $("moveSrcTitle").value = srcTitle || srcKey.split("/").pop() || srcKey;
+  $("moveDesc").textContent = `把「${srcTitle || srcKey}」挪进下面选中的夹（可选年份夹、业务夹或项目根）。`;
+  destSel.innerHTML = options
+    .map((f) => {
+      const label = f.replace(/\//g, " / ");
+      const selected = importUnder && importUnder === f ? " selected" : "";
+      return `<option value="${escapeAttr(f)}"${selected}>${escapeHtml(label)}</option>`;
+    })
+    .join("");
+  if (!destSel.value && options.length) destSel.value = options[0];
+  $("moveDlg").showModal();
+  setTimeout(() => destSel.focus(), 30);
+}
+
+async function submitMove(ev) {
+  if (ev.submitter && ev.submitter.id !== "btnMoveSave") return;
+  ev.preventDefault();
+  const src = $("moveSrc").value.trim();
+  const title = $("moveSrcTitle").value.trim() || src;
+  const dest = $("moveDest").value.trim();
+  if (!src || !dest) {
+    setStatus("请选择目标文件夹");
+    return;
+  }
+  setStatus(`正在把「${title}」移入…`);
+  $("btnMoveSave").disabled = true;
+  try {
+    const data = await api("/api/folder/move", {
+      method: "POST",
+      body: JSON.stringify({ src, dest }),
+    });
+    $("moveDlg").close();
+    const errN = (data.errors || []).length;
+    const target = data.target || `${dest}/${title}`;
+    setStatus(
+      errN
+        ? `移入完成 ${data.count || 0} 个，失败 ${errN}`
+        : `已移入：${title} → ${target}`,
+    );
+    importUnder = dest;
+    expandedFolders.add(dest);
+    expandedFolders.add(target);
+    await reloadIndex(true);
+  } finally {
+    $("btnMoveSave").disabled = false;
+  }
+}
+
+async function submitRename(ev) {
+  if (ev.submitter && ev.submitter.id !== "btnRenameSave") return;
+  ev.preventDefault();
+  const prefix = $("renamePrefix").value.trim();
+  const name = $("renameName").value.trim();
+  const kind = $("renameKind").value || "folder";
+  if (!prefix) {
+    setStatus("未选择要改名的项");
+    return;
+  }
+  if (!name) {
+    setStatus("请填写新名称");
+    return;
+  }
+  setStatus(`正在改名为「${name}」…`);
+  $("btnRenameSave").disabled = true;
+  try {
+    if (kind === "project") {
+      const data = await api("/api/projects/rename", {
+        method: "POST",
+        body: JSON.stringify({ old: prefix, name }),
+      });
+      $("renameDlg").close();
+      projects = data.projects || projects;
+      if (activeProject === prefix) activeProject = name;
+      if (importUnder === prefix || importUnder.startsWith(prefix + "/")) {
+        importUnder = importUnder === prefix ? name : name + importUnder.slice(prefix.length);
+      }
+      $("importProject").value = activeProject || "";
+      setStatus(`项目已改名：${prefix} → ${name}`);
+      await reloadIndex(true);
+      return;
+    }
+    const data = await api("/api/folder/rename", {
+      method: "POST",
+      body: JSON.stringify({ prefix, name }),
+    });
+    $("renameDlg").close();
+    const errN = (data.errors || []).length;
+    const target = data.target || name;
+    setStatus(
+      errN
+        ? `改名完成，部分失败 ${errN}`
+        : `已改名：${name}（${data.count || 0} 项）`,
+    );
+    if (importUnder === prefix) importUnder = target;
+    else if (importUnder.startsWith(prefix + "/")) {
+      importUnder = target + importUnder.slice(prefix.length);
+    }
+    expandedFolders.delete(prefix);
+    expandedFolders.add(target);
+    await reloadIndex(true);
+  } finally {
+    $("btnRenameSave").disabled = false;
+  }
 }
 
 function closeAllMoreMenus() {
-  document.querySelectorAll(".more-menu.open").forEach((m) => {
+  document.querySelectorAll(".more-menu.open, .more-menu[data-ported='1']").forEach((m) => {
     m.classList.remove("open");
     m.hidden = true;
+    m.style.top = "";
+    m.style.left = "";
+    m.style.right = "";
+    // 弹回原父节点，避免列表重绘后丢菜单
+    const home = m._menuHome;
+    if (home && m.parentElement !== home) {
+      home.appendChild(m);
+    }
+    delete m.dataset.ported;
   });
+}
+
+/** 挂到 body + 贴着 ⋯ 按钮，避开 filter/overflow 把菜单位移飞掉 */
+function openMoreMenu(btn) {
+  const wrap = btn.closest(".more-wrap") || btn.parentElement;
+  const menu = wrap?.querySelector(".more-menu");
+  if (!menu) return;
+  const wasOpen = menu.classList.contains("open");
+  closeAllMoreMenus();
+  if (wasOpen) return;
+
+  menu._menuHome = wrap;
+  document.body.appendChild(menu);
+  menu.dataset.ported = "1";
+  menu.hidden = false;
+  menu.classList.add("open");
+
+  // 先显示再量尺寸
+  const rect = btn.getBoundingClientRect();
+  const mw = Math.max(menu.getBoundingClientRect().width, 148);
+  const mh = Math.max(menu.getBoundingClientRect().height, 40);
+  let left = rect.right - mw;
+  let top = rect.bottom + 8;
+  if (left < 8) left = 8;
+  if (left + mw > window.innerWidth - 8) left = window.innerWidth - mw - 8;
+  if (top + mh > window.innerHeight - 8) top = Math.max(8, rect.top - mh - 8);
+  menu.style.left = `${Math.round(left)}px`;
+  menu.style.top = `${Math.round(top)}px`;
+  menu.style.right = "auto";
 }
 
 function scheduleFilter() {
@@ -437,11 +857,169 @@ async function reloadIndex(force = false) {
     const blob = [e.name, e.path, e.project, e.note, ...(e.tags || [])].join(" ").toLowerCase();
     return { ...e, _blob: blob };
   });
+  allFolders = data.folders || [];
+  allFolderTags = data.folder_tags || {};
   projects = data.projects || [];
   if (activeProject && !projects.includes(activeProject)) activeProject = "";
   renderSpines();
   renderList();
   setStatus(force ? "索引已刷新" : "索引已就绪（检索本地过滤）");
+}
+
+function openFolderTagsDlg(key, title) {
+  if (!key) return;
+  folderTagKey = key;
+  $("folderTagTitle").textContent = `标签 · ${title || key.split("/").pop() || key}`;
+  $("folderTagDesc").textContent = `给「${title || key}」打标签，保存后会同步加到夹内全部文件。`;
+  $("folderTagInput").value = (allFolderTags[key] || []).join(", ");
+  $("folderTagDlg").showModal();
+  setTimeout(() => {
+    $("folderTagInput").focus();
+    $("folderTagInput").select();
+  }, 30);
+}
+
+async function submitFolderTags(ev) {
+  if (ev.submitter && ev.submitter.id !== "btnFolderTagSave") return;
+  ev.preventDefault();
+  const prefix = folderTagKey;
+  if (!prefix) {
+    setStatus("未选择文件夹");
+    return;
+  }
+  const tags = $("folderTagInput").value
+    .split(/[,，]/)
+    .map((t) => t.trim())
+    .filter(Boolean);
+  setStatus(`正在保存标签并同步到夹内文件…`);
+  $("btnFolderTagSave").disabled = true;
+  try {
+    const data = await api("/api/folder/tags", {
+      method: "POST",
+      body: JSON.stringify({ prefix, tags, sync: true }),
+    });
+    $("folderTagDlg").close();
+    const errN = (data.errors || []).length;
+    setStatus(
+      errN
+        ? `标签已存，同步 ${data.synced || 0} 个文件，失败 ${errN}`
+        : `已给夹打标签，并同步到 ${data.synced || 0} / ${data.file_count || 0} 个文件`,
+    );
+    folderTagKey = "";
+    await reloadIndex(true);
+  } finally {
+    $("btnFolderTagSave").disabled = false;
+  }
+}
+
+/** 从文件夹路径带出项目；点夹上的按钮时不必先点书脊 */
+function ensureActiveProjectFromKey(key) {
+  const proj = String(key || "")
+    .split("/")
+    .filter(Boolean)[0];
+  if (!proj || proj === "全部") return !!activeProject;
+  if (activeProject !== proj) {
+    activeProject = proj;
+    $("importProject").value = activeProject;
+    renderSpines();
+    updateNewFolderBtn();
+  }
+  return true;
+}
+
+function openMkdirDlg(parentKey = "") {
+  if (!rootReady) {
+    setStatus("请先连接归档目录");
+    return;
+  }
+  if (parentKey) ensureActiveProjectFromKey(parentKey);
+  if (!activeProject) {
+    setStatus("请先点左侧项目书脊（如「地质」），再新建文件夹");
+    return;
+  }
+  mkdirParentKey = parentKey || "";
+  const parts = String(mkdirParentKey).split("/").filter(Boolean);
+  // 有上级就跟上级；无上级则与年份平级，不塞进 2026
+  const underYear = parts.length >= 2 && /^\d{4}$/.test(parts[1]) ? parts[1] : "";
+  $("mkdirYear").value = underYear;
+  $("mkdirYearWrap")?.classList.toggle("hidden", !underYear);
+  $("mkdirName").value = "";
+  $("mkdirUnder").value = mkdirParentKey;
+  $("mkdirTitle").textContent = mkdirParentKey ? "新建子文件夹" : "新建文件夹";
+  $("mkdirDesc").textContent = mkdirParentKey
+    ? `将建在「${mkdirParentKey}」下面。`
+    : `将建在「${activeProject}」下，与「2026」等年份夹平级。`;
+  $("mkdirDlg").showModal();
+  setTimeout(() => $("mkdirName").focus(), 30);
+}
+
+async function createMkdir(ev) {
+  if (ev.submitter && ev.submitter.id !== "btnMkdirCreate") return;
+  ev.preventDefault();
+  const name = $("mkdirName").value.trim();
+  const under = $("mkdirUnder").value.trim();
+  // 无上级时不传 year，避免又建到 项目/2026/ 里
+  const year = under ? ($("mkdirYear").value.trim() || "") : "";
+  if (!name) {
+    setStatus("请填写文件夹名");
+    return;
+  }
+  if (!activeProject) {
+    setStatus("请先选择左侧项目");
+    return;
+  }
+  $("btnMkdirCreate").disabled = true;
+  try {
+    const data = await api("/api/folders", {
+      method: "POST",
+      body: JSON.stringify({ project: activeProject, name, year, under }),
+    });
+    $("mkdirDlg").close();
+    if (data.path) {
+      expandedFolders.add(data.path);
+      const parent = data.path.includes("/")
+        ? data.path.slice(0, data.path.lastIndexOf("/"))
+        : "";
+      if (parent) expandedFolders.add(parent);
+      importUnder = data.path; // 空夹也留在视图里，方便接着导入
+    }
+    setStatus(
+      data.path
+        ? `已建「${name}」。可点「导入」往里放资料。`
+        : `已新建文件夹：${name}`,
+    );
+    await reloadIndex(true);
+    syncImportPanelTitle();
+  } finally {
+    $("btnMkdirCreate").disabled = false;
+  }
+}
+
+async function handleFileAct(act, path) {
+  if (!path) return;
+  if (act === "open") {
+    await api("/api/open", { method: "POST", body: JSON.stringify({ path }) });
+  } else if (act === "fav") {
+    const entry = allEntries.find((e) => e.path === path);
+    const makeFav = !(entry && entry.favorite);
+    await api("/api/meta", { method: "POST", body: JSON.stringify({ path, favorite: makeFav }) });
+    await reloadIndex(true);
+  } else if (act === "edit") {
+    editingPath = path;
+    $("editTitle").textContent = path;
+    const entry = allEntries.find((e) => e.path === path) || {};
+    $("editTags").value = (entry.tags || []).join(", ");
+    $("editNote").value = entry.note || "";
+    $("editFav").checked = !!entry.favorite;
+    $("editDlg").showModal();
+  } else if (act === "del") {
+    const entry = allEntries.find((e) => e.path === path);
+    const name = entry?.name || path;
+    if (!confirm(`确定删除「${name}」？\n文件将从归档目录移除（坚果云也会同步删除）。`)) return;
+    await api("/api/delete", { method: "POST", body: JSON.stringify({ path }) });
+    setStatus(`已删除：${name}`);
+    await reloadIndex(true);
+  }
 }
 
 async function onListClick(ev) {
@@ -454,39 +1032,13 @@ async function onListClick(ev) {
   if (act === "more") {
     ev.stopPropagation();
     const menu = btn.parentElement?.querySelector(".more-menu");
-    const wasOpen = menu?.classList.contains("open");
-    closeAllMoreMenus();
-    if (menu && !wasOpen) {
-      menu.hidden = false;
-      menu.classList.add("open");
-    }
+    if (menu) menu.dataset.filePath = path;
+    openMoreMenu(btn);
     return;
   }
   closeAllMoreMenus();
   try {
-    if (act === "open") {
-      await api("/api/open", { method: "POST", body: JSON.stringify({ path }) });
-    } else if (act === "fav") {
-      const entry = allEntries.find((e) => e.path === path);
-      const makeFav = !(entry && entry.favorite);
-      await api("/api/meta", { method: "POST", body: JSON.stringify({ path, favorite: makeFav }) });
-      await reloadIndex(true);
-    } else if (act === "edit") {
-      editingPath = path;
-      $("editTitle").textContent = path;
-      const entry = allEntries.find((e) => e.path === path) || {};
-      $("editTags").value = (entry.tags || []).join(", ");
-      $("editNote").value = entry.note || "";
-      $("editFav").checked = !!entry.favorite;
-      $("editDlg").showModal();
-    } else if (act === "del") {
-      const entry = allEntries.find((e) => e.path === path);
-      const name = entry?.name || path;
-      if (!confirm(`确定删除「${name}」？\n文件将从归档目录移除（坚果云也会同步删除）。`)) return;
-      await api("/api/delete", { method: "POST", body: JSON.stringify({ path }) });
-      setStatus(`已删除：${name}`);
-      await reloadIndex(true);
-    }
+    await handleFileAct(act, path);
   } catch (err) {
     setStatus(err.message);
   }
@@ -681,7 +1233,7 @@ function setProgress(ratio) {
   bar.style.width = Math.max(0, Math.min(100, Math.round(ratio * 100))) + "%";
 }
 
-async function uploadBrowserFilesChunked(files, project, year) {
+async function uploadBrowserFilesChunked(files, project, year, under = "") {
   const chunkSize = 25;
   let total = 0;
   let failed = 0;
@@ -690,6 +1242,7 @@ async function uploadBrowserFilesChunked(files, project, year) {
     const fd = new FormData();
     fd.append("project", project);
     fd.append("year", year);
+    if (under) fd.append("under", under);
     for (const f of slice) {
       fd.append("files", f, f.webkitRelativePath || f.name);
     }
@@ -749,14 +1302,15 @@ async function doImport() {
   }
   const project = $("importProject").value.trim() || activeProject || "未分类";
   const year = $("importYear").value.trim() || String(new Date().getFullYear());
+  const under = importUnder || "";
   $("btnImport").disabled = true;
   setProgress(0);
-  setStatus("正在导入…");
+  setStatus(under ? `正在导入到「${under}」…` : "正在导入…");
   try {
     let n = 0;
     let failed = 0;
     if (hasBrowser) {
-      const data = await uploadBrowserFilesChunked(pendingBrowserFiles, project, year);
+      const data = await uploadBrowserFilesChunked(pendingBrowserFiles, project, year, under);
       n += data.count || 0;
       failed += data.failed || 0;
       pendingBrowserFiles = [];
@@ -767,7 +1321,7 @@ async function doImport() {
       setStatus("已提交后台拷贝，请稍候…");
       const data = await api("/api/import", {
         method: "POST",
-        body: JSON.stringify({ srcs, project, year, async: true }),
+        body: JSON.stringify({ srcs, project, year, under, async: true }),
       });
       if (data.async && data.job) {
         const result = await pollImportJob(data.job);
@@ -782,7 +1336,15 @@ async function doImport() {
     }
     showPending();
     setProgress(1);
-    setStatus(failed ? `完成：导入 ${n}，失败 ${failed}` : `完成：已导入 ${n} 个文件`);
+    setStatus(
+      failed
+        ? `完成：导入 ${n}，失败 ${failed}`
+        : under
+          ? `完成：已导入 ${n} 个文件 → ${under}`
+          : `完成：已导入 ${n} 个文件`,
+    );
+    importUnder = "";
+    updateNewFolderBtn();
     await reloadIndex(true);
   } catch (err) {
     const msg = String(err.message || err);
@@ -860,19 +1422,38 @@ function openImportPanel() {
   $("setupBox").classList.add("hidden");
   $("dropZone").classList.toggle("hidden");
   if (!$("dropZone").classList.contains("hidden")) {
+    if (!activeProject) {
+      const first = (projects || []).find((p) => p && p !== "未分类");
+      if (first) {
+        activeProject = first;
+        renderSpines();
+        renderList();
+      }
+    }
     if (activeProject) $("importProject").value = activeProject;
-    setStatus("① 选来源 ② 确认项目 ③ 开始归档");
+    if (!$("importYear").value.trim()) {
+      $("importYear").value = String(new Date().getFullYear());
+    }
+    syncImportPanelTitle();
+    setStatus(
+      importUnder
+        ? `导入到「${importUnder.split("/").pop()}」：选来源后开始归档`
+        : "选来源 → 确认项目 → 开始归档",
+    );
   }
 }
 
 async function connectDefault() {
-  setStatus("正在连接坚果云「工作归档」…");
-  const data = await api("/api/connect_default", { method: "POST", body: "{}" });
+  setStatus("正在查找坚果云「工作归档」（优先 D 盘）…");
+  const data = await api("/api/connect_default", {
+    method: "POST",
+    body: JSON.stringify({ prefer_d: true, force: true }),
+  });
   await loadConfig();
   if (rootReady) {
     $("setupBox").classList.add("hidden");
     await reloadIndex(true);
-    setStatus("已连接，可以点「导入」了");
+    setStatus(`已连接：${data.archive_root || ""}`);
   } else {
     setStatus(data.error || "连接失败");
   }
@@ -932,8 +1513,65 @@ $("q").addEventListener("keydown", (ev) => {
   }
 });
 document.addEventListener("click", (ev) => {
-  if (!ev.target.closest(".more-wrap")) closeAllMoreMenus();
+  // 菜单已挂到 body：点菜单内不关；点外面才关
+  if (ev.target.closest(".more-menu") || ev.target.closest(".more-wrap") || ev.target.closest(".btn-more")) {
+    return;
+  }
+  closeAllMoreMenus();
 });
+// 菜单挂到 body 后，点击项不在 #list 里，需在 document 上接管
+document.addEventListener("click", (ev) => {
+  const folderBtn = ev.target.closest(".more-menu[data-ported='1'] [data-folder-act]");
+  if (folderBtn) {
+    ev.preventDefault();
+    ev.stopPropagation();
+    const key = folderBtn.dataset.folderKey || "";
+    const title = folderBtn.dataset.folderTitle || key;
+    const act = folderBtn.dataset.folderAct;
+    closeAllMoreMenus();
+    if (act === "mkdir") {
+      if (key) ensureActiveProjectFromKey(key);
+      openMkdirDlg(key);
+    } else if (act === "import-here") {
+      startImportInto(key, title);
+    } else if (act === "move-to") {
+      openMoveDlg(key, title);
+    } else if (act === "tags") {
+      openFolderTagsDlg(key, title);
+    } else if (act === "rename") {
+      openRenameDlg(key, title);
+    } else if (act === "promote") {
+      promoteFolder(key, title).catch((e) => setStatus(e.message));
+    } else if (act === "archive") {
+      openFolderArchiveDlg(key, title);
+    } else if (act === "delete") {
+      deleteFolder(key, title, Number(folderBtn.dataset.folderCount || 0)).catch((e) =>
+        setStatus(e.message),
+      );
+    }
+    return;
+  }
+  const fileBtn = ev.target.closest(".more-menu[data-ported='1'] [data-act]");
+  if (fileBtn) {
+    // 文件菜单：把路径记在菜单 dataset 上
+    const menu = fileBtn.closest(".more-menu");
+    const path = menu?.dataset.filePath;
+    if (!path) return;
+    ev.preventDefault();
+    ev.stopPropagation();
+    const act = fileBtn.dataset.act;
+    closeAllMoreMenus();
+    handleFileAct(act, path).catch((e) => setStatus(e.message));
+  }
+});
+window.addEventListener(
+  "scroll",
+  () => {
+    closeAllMoreMenus();
+  },
+  true,
+);
+window.addEventListener("resize", () => closeAllMoreMenus());
 $("filters").addEventListener("click", (ev) => {
   const btn = ev.target.closest("[data-filter]");
   if (!btn) return;
@@ -945,12 +1583,69 @@ $("spines").addEventListener("click", (ev) => {
   const btn = ev.target.closest(".spine");
   if (!btn) return;
   activeProject = btn.dataset.project || "";
+  if (importUnder && activeProject && !importUnder.startsWith(activeProject)) {
+    importUnder = "";
+  }
+  if (activeProject) {
+    $("importProject").value = activeProject;
+    // 进入项目时全部收起，由用户自己点「展开」
+    for (const k of [...expandedFolders]) {
+      if (k === activeProject || k.startsWith(activeProject + "/")) expandedFolders.delete(k);
+    }
+  }
   renderSpines();
   renderList();
-  if (activeProject) $("importProject").value = activeProject;
+  syncImportPanelTitle();
+  updateNewFolderBtn();
+});
+$("spines").addEventListener("contextmenu", (ev) => {
+  const btn = ev.target.closest(".spine");
+  if (!btn) return;
+  const name = btn.dataset.project || "";
+  if (!name) return; // 「全部」不可改
+  ev.preventDefault();
+  activeProject = name;
+  renderSpines();
+  renderList();
+  $("importProject").value = activeProject;
+  updateNewFolderBtn();
+  openProjectRenameDlg(name);
+});
+$("spines").addEventListener("dblclick", (ev) => {
+  const btn = ev.target.closest(".spine");
+  if (!btn) return;
+  const name = btn.dataset.project || "";
+  if (!name) return;
+  ev.preventDefault();
+  openProjectRenameDlg(name);
 });
 $("btnAddProject").addEventListener("click", () => openAddProjectDlg());
 $("projectForm").addEventListener("submit", (e) => createProject(e).catch((err) => setStatus(err.message)));
+$("mkdirForm").addEventListener("submit", (e) => createMkdir(e).catch((err) => setStatus(err.message)));
+$("renameForm").addEventListener("submit", (e) => submitRename(e).catch((err) => setStatus(err.message)));
+$("folderTagForm").addEventListener("submit", (e) => submitFolderTags(e).catch((err) => setStatus(err.message)));
+$("moveForm").addEventListener("submit", (e) => submitMove(e).catch((err) => setStatus(err.message)));
+$("btnNewFolder").addEventListener("click", () => openMkdirDlg(""));
+// 所有弹窗「取消」：不走表单校验，直接关闭
+document.addEventListener("click", (ev) => {
+  const closer = ev.target.closest("[data-close-dlg]");
+  if (!closer) return;
+  ev.preventDefault();
+  const id = closer.getAttribute("data-close-dlg");
+  const dlg = id && $(id);
+  if (dlg && typeof dlg.close === "function") dlg.close();
+});
+document.addEventListener("keydown", (ev) => {
+  if (ev.key !== "Escape") return;
+  for (const id of ["projectDlg", "mkdirDlg", "renameDlg", "folderTagDlg", "moveDlg", "folderDlg", "editDlg", "orgDlg"]) {
+    const dlg = $(id);
+    if (dlg && dlg.open) {
+      dlg.close();
+      ev.preventDefault();
+      break;
+    }
+  }
+});
 $("list").addEventListener("click", (ev) => {
   const folderBtn = ev.target.closest("[data-folder-act]");
   if (folderBtn) {
@@ -960,17 +1655,22 @@ $("list").addEventListener("click", (ev) => {
     const title = folderBtn.dataset.folderTitle || key;
     const act = folderBtn.dataset.folderAct;
     if (act === "more") {
-      const menu = folderBtn.parentElement?.querySelector(".more-menu");
-      const wasOpen = menu?.classList.contains("open");
-      closeAllMoreMenus();
-      if (menu && !wasOpen) {
-        menu.hidden = false;
-        menu.classList.add("open");
-      }
+      openMoreMenu(folderBtn);
       return;
     }
     closeAllMoreMenus();
-    if (act === "promote") {
+    if (act === "mkdir") {
+      if (key) ensureActiveProjectFromKey(key);
+      openMkdirDlg(key);
+    } else if (act === "import-here") {
+      startImportInto(key, title);
+    } else if (act === "move-to") {
+      openMoveDlg(key, title);
+    } else if (act === "tags") {
+      openFolderTagsDlg(key, title);
+    } else if (act === "rename") {
+      openRenameDlg(key, title);
+    } else if (act === "promote") {
       promoteFolder(key, title).catch((e) => setStatus(e.message));
     } else if (act === "archive") {
       openFolderArchiveDlg(key, title);

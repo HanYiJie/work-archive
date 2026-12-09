@@ -1,0 +1,50 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>方向 C · 卷宗目录</title>
+<style>
+  :root { --bg:#f7f4ef; --ink:#222; --line:#d9d2c6; --soft:#fff; --accent:#5b6b4a; --mute:#8a8278; }
+  * { box-sizing:border-box; }
+  body { margin:0; min-height:100vh; background:#e8e2d8; color:var(--ink); font-family:"Iowan Old Style","Songti SC","SimSun",serif; display:flex; flex-direction:column; align-items:center; padding:28px 16px 48px; }
+  .label { font-family:"Segoe UI",sans-serif; font-size:11px; letter-spacing:.2em; color:var(--accent); }
+  h1 { margin:8px 0; font-size:30px; font-weight:600; }
+  .pitch { max-width:420px; text-align:center; color:#6a635a; font-size:14px; line-height:1.55; margin-bottom:24px; font-family:"Segoe UI","PingFang SC",sans-serif; }
+  .phone { width:320px; height:640px; border-radius:32px; border:1px solid #cfc6b8; background:var(--bg); overflow:hidden; box-shadow:0 18px 40px rgba(60,40,20,.15); display:flex; flex-direction:column; }
+  header { padding:18px 16px 12px; border-bottom:1px solid var(--line); }
+  header .t { font-size:24px; }
+  header .s { font-family:"Segoe UI",sans-serif; font-size:11px; color:var(--mute); margin-top:4px; }
+  .box { margin:12px 16px; background:var(--soft); border:1px solid var(--line); border-radius:4px; padding:10px 12px; font-family:"Segoe UI",sans-serif; font-size:12px; color:var(--mute); }
+  .btns { display:flex; gap:8px; margin:0 16px; font-family:"Segoe UI",sans-serif; }
+  .btns button { flex:1; border:1px solid var(--accent); background:var(--accent); color:#fff; border-radius:4px; padding:9px; font-size:12px; }
+  .btns button.g { background:transparent; color:var(--accent); }
+  .sec { margin:14px 16px 6px; font-size:13px; border-bottom:1px solid var(--ink); padding-bottom:4px; }
+  .entry { margin:0 16px; padding:12px 0; border-bottom:1px dotted var(--line); }
+  .entry .n { font-size:15px; }
+  .entry .p { font-family:"Segoe UI",sans-serif; font-size:11px; color:var(--mute); margin-top:3px; }
+  .entry .k { font-family:"Segoe UI",sans-serif; display:inline-block; margin-top:6px; font-size:10px; border:1px solid var(--line); padding:2px 6px; border-radius:2px; }
+  .hint { margin:auto 16px 16px; font-family:"Segoe UI",sans-serif; font-size:11px; color:var(--mute); line-height:1.4; }
+  .foot { margin-top:22px; font-size:12px; color:#7a7368; text-align:center; max-width:380px; line-height:1.5; font-family:"Segoe UI","PingFang SC",sans-serif; }
+</style>
+</head>
+<body>
+  <div class="label">DIRECTION C</div>
+  <h1>卷宗目录</h1>
+  <p class="pitch">主屏形态=目录页，不是 App 导航栏。签名处=一条电脑地址像扉页信息。数据就是条目本身。颜色几乎不用，只留橄榄强调「连接」。嗓音像纸质目录：安静、可读。</p>
+  <div class="phone">
+    <header>
+      <div class="t">工作归档</div>
+      <div class="s">只读目录 · 经电脑局域网</div>
+    </header>
+    <div class="box">电脑：http://192.168.3.45:8766</div>
+    <div class="btns"><button>连接</button><button class="g">刷新</button></div>
+    <div class="sec">地质</div>
+    <div class="entry"><div class="n">8.xlsx</div><div class="p">西井 / 导入模版文件 / 轨迹</div><span class="k">西井</span></div>
+    <div class="entry"><div class="n">西井实测煤层底板…xlsx</div><div class="p">西井 / 资料文件</div><span class="k">西井</span></div>
+    <div class="entry"><div class="n">w23082…14#孔.xlsx</div><div class="p">西二盘区 / 轨迹</div></div>
+    <div class="hint">点条目即下载打开。收藏只留在手机，不写回电脑。</div>
+  </div>
+  <p class="foot">机制借自「图书目录/卷宗扉页」：先写清从哪来，再列条目。<br/>选 C 回：「要卷宗目录」</p>
+</body>
+</html>

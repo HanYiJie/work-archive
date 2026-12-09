@@ -2,82 +2,324 @@
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
-    android:background="#F2EBE0"
-    android:orientation="horizontal">
-
-    <androidx.recyclerview.widget.RecyclerView
-        android:id="@+id/spineList"
-        android:layout_width="56dp"
-        android:layout_height="match_parent"
-        android:background="#1E2E28"
-        android:clipToPadding="false"
-        android:paddingTop="8dp"
-        android:paddingBottom="8dp" />
+    android:background="@color/c_bg"
+    android:orientation="vertical">
 
     <LinearLayout
-        android:layout_width="0dp"
-        android:layout_height="match_parent"
-        android:layout_weight="1"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:background="@drawable/bg_header"
         android:orientation="vertical"
-        android:padding="14dp">
-
-        <TextView
-            android:id="@+id/txtTitle"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:text="全部"
-            android:textColor="#1A1714"
-            android:textSize="22sp"
-            android:textStyle="bold" />
-
-        <TextView
-            android:id="@+id/txtRoot"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="6dp"
-            android:background="@drawable/bg_path_pill"
-            android:paddingHorizontal="12dp"
-            android:paddingVertical="8dp"
-            android:text="点击选择坚果云「工作归档」"
-            android:textColor="#7A7166"
-            android:textSize="12sp" />
+        android:paddingHorizontal="16dp"
+        android:paddingTop="18dp"
+        android:paddingBottom="14dp">
 
         <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginTop="10dp"
-            android:gravity="end"
+            android:gravity="center_vertical"
             android:orientation="horizontal">
 
-            <Button
-                android:id="@+id/btnRefresh"
-                style="@style/Widget.MaterialComponents.Button.OutlinedButton"
+            <TextView
+                android:id="@+id/txtTitle"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:text="工作归档 · 只读"
+                android:textColor="@color/c_white"
+                android:textSize="20sp"
+                android:textStyle="bold" />
+
+            <TextView
+                android:id="@+id/btnToggleSetup"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:text="刷新"
-                android:textAllCaps="false"
-                android:textColor="#2C4A3E" />
+                android:background="@drawable/bg_mode_off"
+                android:paddingHorizontal="12dp"
+                android:paddingVertical="6dp"
+                android:text="设置"
+                android:textColor="@color/c_white"
+                android:textSize="12sp"
+                android:visibility="gone" />
         </LinearLayout>
 
-        <!-- keep pick for binding; visually replaced by path pill click -->
-        <Button
-            android:id="@+id/btnPick"
+        <TextView
+            android:id="@+id/txtSubtitle"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="4dp"
+            android:text="登录坚果云列目录 · 点开才下单个文件"
+            android:textColor="#D7E2EC"
+            android:textSize="12sp" />
+
+        <!-- 已连接：紧凑一行 -->
+        <LinearLayout
+            android:id="@+id/rowConnected"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="10dp"
+            android:background="@drawable/bg_mode_off"
+            android:gravity="center_vertical"
+            android:orientation="horizontal"
+            android:paddingHorizontal="12dp"
+            android:paddingVertical="10dp"
+            android:visibility="gone">
+
+            <TextView
+                android:id="@+id/txtConnected"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:ellipsize="middle"
+                android:singleLine="true"
+                android:textColor="@color/c_white"
+                android:textSize="13sp" />
+
+            <TextView
+                android:id="@+id/btnQuickRefresh"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:paddingHorizontal="8dp"
+                android:text="刷新"
+                android:textColor="#D7E2EC"
+                android:textSize="13sp" />
+        </LinearLayout>
+
+        <!-- 登录/连接表单：连上后默认隐藏 -->
+        <LinearLayout
+            android:id="@+id/panelSetup"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="10dp"
+            android:orientation="vertical">
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="horizontal">
+
+                <TextView
+                    android:id="@+id/modeCloud"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:background="@drawable/bg_mode_on"
+                    android:gravity="center"
+                    android:paddingHorizontal="10dp"
+                    android:paddingVertical="8dp"
+                    android:text="坚果云"
+                    android:textColor="@color/c_blue"
+                    android:textSize="13sp" />
+
+                <TextView
+                    android:id="@+id/modeLan"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_marginStart="8dp"
+                    android:layout_weight="1"
+                    android:background="@drawable/bg_mode_off"
+                    android:gravity="center"
+                    android:paddingHorizontal="10dp"
+                    android:paddingVertical="8dp"
+                    android:text="局域网"
+                    android:textColor="@color/c_white"
+                    android:textSize="13sp" />
+            </LinearLayout>
+
+            <LinearLayout
+                android:id="@+id/panelCloud"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="10dp"
+                android:orientation="vertical">
+
+                <EditText
+                    android:id="@+id/edtUser"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:background="@drawable/bg_path_pill"
+                    android:hint="@string/nutstore_user_hint"
+                    android:inputType="textEmailAddress"
+                    android:paddingHorizontal="12dp"
+                    android:paddingVertical="10dp"
+                    android:textColor="@color/c_ink"
+                    android:textColorHint="@color/c_mute"
+                    android:textSize="13sp" />
+
+                <EditText
+                    android:id="@+id/edtPass"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="6dp"
+                    android:background="@drawable/bg_path_pill"
+                    android:hint="@string/nutstore_pass_hint"
+                    android:inputType="textPassword"
+                    android:paddingHorizontal="12dp"
+                    android:paddingVertical="10dp"
+                    android:textColor="@color/c_ink"
+                    android:textColorHint="@color/c_mute"
+                    android:textSize="13sp" />
+
+                <EditText
+                    android:id="@+id/edtRoot"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="6dp"
+                    android:background="@drawable/bg_path_pill"
+                    android:hint="@string/nutstore_root_hint"
+                    android:inputType="text"
+                    android:paddingHorizontal="12dp"
+                    android:paddingVertical="10dp"
+                    android:textColor="@color/c_ink"
+                    android:textColorHint="@color/c_mute"
+                    android:textSize="13sp" />
+            </LinearLayout>
+
+            <LinearLayout
+                android:id="@+id/panelLan"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="10dp"
+                android:orientation="vertical"
+                android:visibility="gone">
+
+                <EditText
+                    android:id="@+id/edtServer"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:background="@drawable/bg_path_pill"
+                    android:hint="@string/server_hint"
+                    android:inputType="textUri"
+                    android:paddingHorizontal="12dp"
+                    android:paddingVertical="10dp"
+                    android:textColor="@color/c_ink"
+                    android:textColorHint="@color/c_mute"
+                    android:textSize="13sp" />
+
+                <TextView
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="4dp"
+                    android:text="可只填 IP，如 192.168.3.45（自动加端口 8766）"
+                    android:textColor="#D7E2EC"
+                    android:textSize="11sp" />
+
+                <HorizontalScrollView
+                    android:id="@+id/lanHistoryScroll"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="8dp"
+                    android:scrollbars="none">
+
+                    <LinearLayout
+                        android:id="@+id/lanHistoryRow"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:orientation="horizontal" />
+                </HorizontalScrollView>
+            </LinearLayout>
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="8dp"
+                android:gravity="end"
+                android:orientation="horizontal">
+
+                <Button
+                    android:id="@+id/btnScanLan"
+                    style="@style/Widget.MaterialComponents.Button.OutlinedButton"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:strokeColor="@color/c_white"
+                    android:text="@string/btn_scan_lan"
+                    android:textAllCaps="false"
+                    android:textColor="@color/c_white"
+                    android:visibility="gone" />
+
+                <Button
+                    android:id="@+id/btnConnect"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginStart="8dp"
+                    android:backgroundTint="@color/c_white"
+                    android:text="@string/btn_connect_cloud"
+                    android:textAllCaps="false"
+                    android:textColor="@color/c_blue" />
+            </LinearLayout>
+        </LinearLayout>
+    </LinearLayout>
+
+    <!-- 面包屑：上看文件夹路径 -->
+    <LinearLayout
+        android:id="@+id/rowBreadcrumb"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:background="@color/c_white"
+        android:gravity="center_vertical"
+        android:orientation="horizontal"
+        android:paddingHorizontal="12dp"
+        android:paddingVertical="8dp"
+        android:visibility="gone">
+
+        <TextView
+            android:id="@+id/btnUp"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:background="@drawable/bg_chip"
+            android:paddingHorizontal="10dp"
+            android:paddingVertical="6dp"
+            android:text="上级"
+            android:textColor="@color/c_ink"
+            android:textSize="12sp" />
+
+        <TextView
+            android:id="@+id/txtFolderPath"
             android:layout_width="0dp"
-            android:layout_height="0dp"
-            android:visibility="gone"
-            android:text="@string/pick_folder" />
+            android:layout_height="wrap_content"
+            android:layout_marginStart="10dp"
+            android:layout_weight="1"
+            android:ellipsize="start"
+            android:singleLine="true"
+            android:text="/"
+            android:textColor="@color/c_mute"
+            android:textSize="12sp" />
+    </LinearLayout>
+
+    <androidx.recyclerview.widget.RecyclerView
+        android:id="@+id/spineList"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:background="@color/c_white"
+        android:clipToPadding="false"
+        android:orientation="horizontal"
+        android:paddingHorizontal="10dp"
+        android:paddingVertical="8dp" />
+
+    <View
+        android:layout_width="match_parent"
+        android:layout_height="1dp"
+        android:background="@color/c_line" />
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="0dp"
+        android:layout_weight="1"
+        android:orientation="vertical"
+        android:paddingHorizontal="14dp"
+        android:paddingTop="10dp"
+        android:paddingBottom="8dp">
 
         <EditText
             android:id="@+id/edtSearch"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginTop="10dp"
             android:background="@drawable/bg_search"
             android:hint="@string/search_hint"
             android:inputType="text"
             android:padding="12dp"
-            android:textColor="#1A1714"
-            android:textColorHint="#7A7166" />
+            android:textColor="@color/c_ink"
+            android:textColorHint="@color/c_mute" />
 
         <HorizontalScrollView
             android:layout_width="match_parent"
@@ -99,7 +341,7 @@
                     android:paddingHorizontal="12dp"
                     android:paddingVertical="6dp"
                     android:text="全部"
-                    android:textColor="#FFFFFF"
+                    android:textColor="@color/c_white"
                     android:textSize="12sp" />
 
                 <TextView
@@ -111,7 +353,7 @@
                     android:paddingHorizontal="12dp"
                     android:paddingVertical="6dp"
                     android:text="收藏"
-                    android:textColor="#1A1714"
+                    android:textColor="@color/c_ink"
                     android:textSize="12sp" />
 
                 <TextView
@@ -123,7 +365,7 @@
                     android:paddingHorizontal="12dp"
                     android:paddingVertical="6dp"
                     android:text="PDF"
-                    android:textColor="#1A1714"
+                    android:textColor="@color/c_ink"
                     android:textSize="12sp" />
 
                 <TextView
@@ -135,7 +377,7 @@
                     android:paddingHorizontal="12dp"
                     android:paddingVertical="6dp"
                     android:text="本周"
-                    android:textColor="#1A1714"
+                    android:textColor="@color/c_ink"
                     android:textSize="12sp" />
             </LinearLayout>
         </HorizontalScrollView>
@@ -145,22 +387,23 @@
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginTop="8dp"
-            android:textColor="#7A7166"
+            android:textColor="@color/c_mute"
             android:textSize="12sp" />
 
         <TextView
+            android:id="@+id/txtHint"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginTop="2dp"
-            android:text="@string/hint_long_press"
-            android:textColor="#8A8174"
+            android:text="@string/hint_long_press_cloud"
+            android:textColor="@color/c_mute"
             android:textSize="11sp" />
 
         <androidx.recyclerview.widget.RecyclerView
             android:id="@+id/recycler"
             android:layout_width="match_parent"
             android:layout_height="0dp"
-            android:layout_marginTop="8dp"
+            android:layout_marginTop="6dp"
             android:layout_weight="1" />
     </LinearLayout>
 </LinearLayout>
