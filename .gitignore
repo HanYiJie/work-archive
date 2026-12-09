@@ -18,4 +18,5 @@ captures/
 .DS_Store
 Thumbs.db
 *.apk
-!release/*.apk
+*.zip
+release/
