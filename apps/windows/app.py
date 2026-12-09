@@ -434,6 +434,13 @@ def api_entries():
     fav = request.args.get("favorite") == "1"
     sort = (request.args.get("sort") or "mtime").strip()
     force = request.args.get("force") == "1"
+    if force:
+        # 强制刷新时把母夹标签补写进文件 meta（便于手机云端读到）
+        try:
+            store.backfill_inherited_file_tags()
+        except Exception:
+            pass
+        invalidate_scan_cache()
     all_entries = scan_entries(store, force=force)
     entries = all_entries
     if project:
@@ -457,7 +464,8 @@ def api_entries():
     folders = store.list_folders()
     if project:
         folders = [f for f in folders if f == project or f.startswith(project + "/")]
-    folder_tags = store.folder_tags_map(folders)
+    folder_tags = store.folder_tags_map(folders, inherited=True)
+    folder_tags_own = store.folder_tags_map(folders, inherited=False)
     tags = sorted({t for e in all_entries for t in e.tags} | {t for ts in folder_tags.values() for t in ts})
     return jsonify({
         "ok": True,
@@ -468,6 +476,7 @@ def api_entries():
         "projects": projects,
         "folders": folders,
         "folder_tags": folder_tags,
+        "folder_tags_own": folder_tags_own,
         "tags": tags,
     })
 

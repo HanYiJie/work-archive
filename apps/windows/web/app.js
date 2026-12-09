@@ -2,7 +2,8 @@ const $ = (id) => document.getElementById(id);
 
 let allEntries = [];
 let allFolders = []; // 磁盘上的文件夹路径（含空夹）
-let allFolderTags = {}; // { "地质/完成的钻孔导入": ["钻孔", ...] }
+let allFolderTags = {}; // 展示用：含母夹继承
+let allFolderTagsOwn = {}; // 编辑用：仅本夹自己的标签
 let projects = [];
 let folderTagKey = "";
 let activeProject = ""; // "" = 全部
@@ -859,6 +860,7 @@ async function reloadIndex(force = false) {
   });
   allFolders = data.folders || [];
   allFolderTags = data.folder_tags || {};
+  allFolderTagsOwn = data.folder_tags_own || {};
   projects = data.projects || [];
   if (activeProject && !projects.includes(activeProject)) activeProject = "";
   renderSpines();
@@ -870,8 +872,10 @@ function openFolderTagsDlg(key, title) {
   if (!key) return;
   folderTagKey = key;
   $("folderTagTitle").textContent = `标签 · ${title || key.split("/").pop() || key}`;
-  $("folderTagDesc").textContent = `给「${title || key}」打标签，保存后会同步加到夹内全部文件。`;
-  $("folderTagInput").value = (allFolderTags[key] || []).join(", ");
+  $("folderTagDesc").textContent =
+    `给「${title || key}」打本夹标签；保存后会连同母夹标签一起同步到夹内全部文件。`;
+  // 编辑框只显示本夹自己的，母夹标签自动继承不必在此重复填写
+  $("folderTagInput").value = (allFolderTagsOwn[key] || []).join(", ");
   $("folderTagDlg").showModal();
   setTimeout(() => {
     $("folderTagInput").focus();
@@ -900,10 +904,11 @@ async function submitFolderTags(ev) {
     });
     $("folderTagDlg").close();
     const errN = (data.errors || []).length;
+    const eff = (data.effective_tags || data.tags || []).join("、");
     setStatus(
       errN
-        ? `标签已存，同步 ${data.synced || 0} 个文件，失败 ${errN}`
-        : `已给夹打标签，并同步到 ${data.synced || 0} / ${data.file_count || 0} 个文件`,
+        ? `标签已存（含母夹：${eff || "无"}），同步 ${data.synced || 0} 个文件，失败 ${errN}`
+        : `已保存；生效标签「${eff || "无"}」，同步 ${data.synced || 0} / ${data.file_count || 0} 个文件`,
     );
     folderTagKey = "";
     await reloadIndex(true);
