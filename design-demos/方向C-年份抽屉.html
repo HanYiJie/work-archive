@@ -1,0 +1,167 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>方向C · 年份抽屉</title>
+<style>
+  @import url('https://fonts.googleapis.com/css2?family=Source+Serif+4:wght@600;700&family=Noto+Sans+SC:wght@400;500;700&display=swap');
+  :root {
+    --bg: #1f2430;
+    --panel: #2a3140;
+    --paper: #f4efe6;
+    --ink: #1c1915;
+    --mute: #8b8490;
+    --gold: #d4a24c;
+    --teal: #3aa39a;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; font-family: "Noto Sans SC", sans-serif;
+    background: radial-gradient(900px 500px at 20% 0%, #3a4254, var(--bg));
+    color: #e8e4dc; min-height: 100vh; padding: 28px;
+  }
+  .board { max-width: 1180px; margin: 0 auto; }
+  .tag { font-size: 12px; letter-spacing: .14em; color: var(--mute); text-transform: uppercase; }
+  h1 { margin: 4px 0 8px; font-family: "Source Serif 4", serif; font-size: 30px; color: #f7f2e8; }
+  .blurb { color: #a8a19a; max-width: 56ch; line-height: 1.55; margin-bottom: 20px; }
+  .stage { display: grid; grid-template-columns: 1.4fr .55fr; gap: 22px; }
+  .desk {
+    background: var(--panel); border-radius: 18px; padding: 18px;
+    box-shadow: 0 24px 60px rgba(0,0,0,.35); min-height: 640px;
+  }
+  .years {
+    display: flex; gap: 8px; margin-bottom: 14px; flex-wrap: wrap;
+  }
+  .year {
+    padding: 8px 14px; border-radius: 10px; background: #1c222e; color: #c9c3b8;
+    border: 1px solid #3d4558; font-weight: 600;
+  }
+  .year.on { background: var(--gold); color: #1c1915; border-color: var(--gold); }
+  .cabinet {
+    background: var(--paper); color: var(--ink); border-radius: 14px; padding: 18px 18px 22px; min-height: 520px;
+  }
+  .head {
+    display: flex; justify-content: space-between; align-items: flex-start; gap: 12px;
+  }
+  .head h2 {
+    margin: 0; font-family: "Source Serif 4", serif; font-size: 26px;
+  }
+  .head p { margin: 4px 0 0; font-size: 12px; color: #6b6458; }
+  .tools { display: flex; gap: 8px; }
+  .tools button {
+    border: 1px solid #d7cdbc; background: #fff; border-radius: 8px; padding: 8px 10px; font: inherit;
+  }
+  .tools .pri { background: #1f2a24; color: #f4efe6; border-color: #1f2a24; }
+  .search {
+    margin-top: 14px; width: 100%; border: 1px solid #d7cdbc; border-radius: 10px;
+    padding: 11px 12px; font: inherit; background: #fff;
+  }
+  .drawer {
+    margin-top: 16px; border: 1px solid #e0d6c6; border-radius: 12px; overflow: hidden;
+  }
+  .drawer-h {
+    background: #ebe3d5; padding: 10px 12px; display: flex; justify-content: space-between;
+    font-size: 13px; font-weight: 700;
+  }
+  .file {
+    display: grid; grid-template-columns: 10px 1fr auto; gap: 10px; padding: 12px;
+    border-top: 1px solid #e8dfd1; align-items: center; background: #fffaf3;
+  }
+  .stamp {
+    width: 10px; height: 38px; border-radius: 3px; background: var(--teal);
+  }
+  .stamp.r { background: #b54a3c; }
+  .stamp.b { background: #2f5f9e; }
+  .name { font-weight: 700; font-size: 14px; }
+  .meta { font-size: 12px; color: #6b6458; margin-top: 2px; }
+  .badge {
+    font-size: 11px; border: 1.5px solid #b54a3c; color: #b54a3c;
+    padding: 2px 6px; border-radius: 4px; transform: rotate(-6deg);
+  }
+  .phone { background: #0c0e14; border-radius: 28px; padding: 12px; }
+  .phone-in {
+    background: var(--paper); color: var(--ink); border-radius: 20px; min-height: 560px; padding: 16px 14px;
+  }
+  .ph-years { display: flex; gap: 6px; margin: 10px 0; }
+  .ph-y { font-size: 12px; padding: 6px 10px; border-radius: 8px; background: #ebe3d5; }
+  .ph-y.on { background: var(--gold); }
+  .ph-file { margin-top: 10px; padding: 12px; background: #fff; border-radius: 10px; border-left: 4px solid var(--teal); }
+  .note { margin-top: 18px; color: #a8a19a; font-size: 13px; line-height: 1.6; }
+</style>
+</head>
+<body>
+  <div class="board">
+    <div class="tag">Direction C</div>
+    <h1>年份抽屉</h1>
+    <p class="blurb">时间有形状：顶栏是年份抽屉拉手，点开某年才看见纸质抽屉内容。签名物件：年份金拉手 + 斜盖「印章」标签。深柜外框、暖纸内芯。</p>
+    <div class="stage">
+      <div class="desk">
+        <div class="years">
+          <span class="year">2024</span>
+          <span class="year">2025</span>
+          <span class="year on">2026</span>
+          <span class="year">全部</span>
+        </div>
+        <div class="cabinet">
+          <div class="head">
+            <div>
+              <h2>2026 抽屉</h2>
+              <p>Nutstore\工作归档 · 设置已收起</p>
+            </div>
+            <div class="tools">
+              <button>导入</button>
+              <button class="pri">检索</button>
+            </div>
+          </div>
+          <input class="search" placeholder="在 2026 里搜索…" />
+          <div class="drawer">
+            <div class="drawer-h"><span>地质院</span><span>3 份</span></div>
+            <div class="file">
+              <div class="stamp r"></div>
+              <div>
+                <div class="name">2026-03_勘察合同.pdf</div>
+                <div class="meta">今天 · 248 KB</div>
+              </div>
+              <span class="badge">重要</span>
+            </div>
+            <div class="file">
+              <div class="stamp b"></div>
+              <div>
+                <div class="name">会议纪要_0312.docx</div>
+                <div class="meta">昨天</div>
+              </div>
+            </div>
+          </div>
+          <div class="drawer" style="margin-top:12px">
+            <div class="drawer-h"><span>报销</span><span>1 份</span></div>
+            <div class="file">
+              <div class="stamp"></div>
+              <div>
+                <div class="name">差旅发票汇总.pdf</div>
+                <div class="meta">本周</div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+      <div>
+        <div class="phone">
+          <div class="phone-in">
+            <div style="font-family:'Source Serif 4',serif;font-size:24px;font-weight:700">年份抽屉</div>
+            <div class="ph-years">
+              <span class="ph-y">2025</span>
+              <span class="ph-y on">2026</span>
+              <span class="ph-y">全部</span>
+            </div>
+            <div class="ph-file"><b>勘察合同.pdf</b><div style="font-size:11px;color:#6b6458">地质院 · 重要</div></div>
+            <div class="ph-file" style="border-color:#2f5f9e"><b>会议纪要.docx</b><div style="font-size:11px;color:#6b6458">地质院</div></div>
+            <div class="ph-file"><b>差旅发票汇总.pdf</b><div style="font-size:11px;color:#6b6458">报销</div></div>
+          </div>
+        </div>
+        <p class="note">适合按年份归档习惯强的人。项目变成抽屉隔层，而不是平铺卡片。</p>
+      </div>
+    </div>
+  </div>
+</body>
+</html>

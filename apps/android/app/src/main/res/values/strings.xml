@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">工作归档</string>
+    <string name="hint_long_press">点按打开；长按可收藏或编辑标签备注</string>
+    <string name="pick_folder">选择「工作归档」文件夹</string>
+    <string name="search_hint">即时检索：文件名 / 标签 / 备注</string>
+    <string name="empty">没有资料。请确认已选择坚果云同步的工作归档目录。</string>
+</resources>

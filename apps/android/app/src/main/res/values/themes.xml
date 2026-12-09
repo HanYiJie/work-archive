@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="Theme.WorkArchive" parent="Theme.MaterialComponents.DayNight.NoActionBar">
+        <item name="colorPrimary">#2C4A3E</item>
+        <item name="colorPrimaryVariant">#1E2E28</item>
+        <item name="colorOnPrimary">#F5EFE6</item>
+        <item name="colorSecondary">#8B4A2B</item>
+        <item name="android:statusBarColor">#1E2E28</item>
+        <item name="android:navigationBarColor">#F2EBE0</item>
+        <item name="android:windowBackground">#F2EBE0</item>
+    </style>
+</resources>

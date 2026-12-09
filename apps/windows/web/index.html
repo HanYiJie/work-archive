@@ -1,0 +1,164 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>工作归档 · 书脊档案</title>
+  <link rel="stylesheet" href="/styles.css?v=spine7" />
+</head>
+<body>
+  <div class="shell">
+    <aside class="spines-wrap" aria-label="项目书脊">
+      <div class="spines" id="spines"></div>
+      <button type="button" class="spine-add" id="btnAddProject" title="新建项目">＋</button>
+    </aside>
+
+    <main class="main">
+      <header class="topbar">
+        <button type="button" class="path-pill" id="btnPath" title="设置归档目录">未连接归档目录</button>
+        <div class="top-actions">
+          <button type="button" id="btnImportToggle">导入</button>
+          <button type="button" class="icon-btn" id="btnSettings" title="设置与更多">⚙</button>
+        </div>
+      </header>
+
+      <section class="search-row">
+        <div class="search-wrap">
+          <input id="q" type="search" placeholder="检索文件名 / 标签 / 备注" autocomplete="off" />
+          <button type="button" id="btnSearch" class="search-btn">检索</button>
+        </div>
+        <div class="filters" id="filters">
+          <button type="button" class="chip on" data-filter="all">全部</button>
+          <button type="button" class="chip" data-filter="fav">收藏</button>
+          <button type="button" class="chip" data-filter="pdf">PDF</button>
+          <button type="button" class="chip" data-filter="week">本周</button>
+        </div>
+      </section>
+
+      <section class="setup card hidden" id="setupBox">
+        <div class="panel-title">设置</div>
+        <p class="panel-desc">连接归档目录后才能导入。一般选坚果云里的「工作归档」。</p>
+        <div class="row" style="margin-bottom:10px">
+          <button type="button" id="btnConnectDefault">一键连接坚果云</button>
+        </div>
+        <label>或手动指定路径</label>
+        <div class="row">
+          <input id="rootInput" type="text" placeholder="例如 C:\Users\PC\Nutstore\工作归档" />
+          <button type="button" class="ghost" id="btnBrowseRoot">浏览…</button>
+          <button type="button" class="ghost" id="btnSaveRoot">保存</button>
+        </div>
+        <p class="hint" id="rootHint"></p>
+        <div class="setup-tools">
+          <button type="button" class="ghost" id="btnOrganize">智能整理</button>
+          <button type="button" class="ghost" id="btnOpenRoot">打开目录</button>
+          <button type="button" class="ghost" id="btnRefresh">刷新索引</button>
+        </div>
+      </section>
+
+      <section class="import card hidden" id="dropZone">
+        <div class="panel-title">导入到当前项目</div>
+        <p class="panel-desc">选来源 → 确认项目 → 开始归档。</p>
+
+        <div class="import-steps">
+          <div class="import-step">
+            <div class="import-label">1. 来源</div>
+            <div class="row">
+              <button type="button" id="btnBrowseImportFolder">浏览文件夹…</button>
+              <button type="button" class="ghost" id="btnToggleImportMore">其它方式</button>
+            </div>
+            <div class="import-more hidden" id="importMore">
+              <div class="row">
+                <button type="button" class="ghost" id="btnPickFiles">选少量文件</button>
+                <button type="button" class="ghost" id="btnPickFolder">选小文件夹</button>
+              </div>
+              <input id="importPath" type="text" placeholder="或粘贴文件夹路径" />
+            </div>
+            <input id="fileInput" type="file" multiple hidden />
+            <input id="folderInput" type="file" webkitdirectory directory multiple hidden />
+          </div>
+          <div class="import-step">
+            <div class="import-label">2. 项目 / 年份</div>
+            <div class="row meta-row">
+              <input id="importProject" type="text" placeholder="项目名（空=用文件夹名）" value="未分类" />
+              <input id="importYear" type="text" placeholder="年份" style="max-width:100px" />
+            </div>
+          </div>
+          <div class="import-step">
+            <div class="import-label">3. 确认</div>
+            <div class="row">
+              <button type="button" id="btnImport">开始归档</button>
+              <button type="button" class="ghost" id="btnClearPending">清空</button>
+            </div>
+            <p class="hint" id="pendingFiles"></p>
+          </div>
+        </div>
+        <div class="progress hidden" id="progressWrap">
+          <div class="progress-bar" id="progressBar"></div>
+        </div>
+      </section>
+
+      <p class="stats" id="statsLine"></p>
+      <section class="list" id="list"></section>
+      <p class="status" id="status">就绪</p>
+    </main>
+  </div>
+
+  <dialog id="editDlg">
+    <form method="dialog" id="editForm" class="card dlg">
+      <h3 id="editTitle">编辑</h3>
+      <label>标签（逗号分隔）</label>
+      <input id="editTags" type="text" />
+      <label>备注</label>
+      <textarea id="editNote" rows="4"></textarea>
+      <label class="check"><input id="editFav" type="checkbox" /> 收藏</label>
+      <div class="row end">
+        <button value="cancel" class="ghost" type="submit">取消</button>
+        <button id="btnSaveMeta" value="default" type="submit">保存</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="orgDlg">
+    <div class="card dlg org-dlg">
+      <h3>智能整理预览</h3>
+      <p class="panel-desc">优先整夹归档；已有标签或已在正确项目下的文件不参与整理。</p>
+      <div id="orgList" class="org-list"></div>
+      <div class="row end">
+        <button type="button" class="ghost" id="btnOrgCancel">取消</button>
+        <button type="button" id="btnOrgApply">确认整理</button>
+      </div>
+    </div>
+  </dialog>
+
+  <dialog id="folderDlg">
+    <form method="dialog" id="folderForm" class="card dlg">
+      <h3 id="folderDlgTitle">归档文件夹</h3>
+      <p class="panel-desc" id="folderDlgDesc">整夹挪到「项目/年份/夹名/」，内部结构保持不变。</p>
+      <label>目标项目</label>
+      <input id="folderProject" type="text" list="projectList" placeholder="例如：某巷道工程" required />
+      <datalist id="projectList"></datalist>
+      <label>年份</label>
+      <input id="folderYear" type="text" placeholder="例如：2026" />
+      <div class="row end">
+        <button value="cancel" class="ghost" type="submit">取消</button>
+        <button id="btnFolderArchive" value="default" type="submit">确认归档</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="projectDlg">
+    <form method="dialog" id="projectForm" class="card dlg">
+      <h3>新建项目</h3>
+      <p class="panel-desc">先在左侧加一书脊，之后导入时选中它，再往里归档文件。</p>
+      <label>项目名</label>
+      <input id="projectName" type="text" placeholder="例如：地质项目" maxlength="60" required />
+      <div class="row end">
+        <button value="cancel" class="ghost" type="submit">取消</button>
+        <button id="btnCreateProject" value="default" type="submit">创建</button>
+      </div>
+    </form>
+  </dialog>
+
+  <script src="/app.js?v=spine7"></script>
+</body>
+</html>

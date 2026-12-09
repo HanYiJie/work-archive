@@ -1,0 +1,191 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>方向A · 书脊档案</title>
+<style>
+  @import url('https://fonts.googleapis.com/css2?family=DM+Sans:wght@500;700&family=Noto+Sans+SC:wght@400;500;700&display=swap');
+  :root {
+    --paper: #f2ebe0;
+    --ink: #1a1714;
+    --mute: #7a7166;
+    --shelf: #2c4a3e;
+    --spine1: #3d5c4d;
+    --spine2: #8b4a2b;
+    --spine3: #2f4f6b;
+    --card: #fffaf2;
+    --line: #e0d5c5;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; font-family: "Noto Sans SC", "DM Sans", sans-serif;
+    background: #d9d0c2; color: var(--ink);
+    min-height: 100vh; padding: 28px;
+  }
+  .board { max-width: 1180px; margin: 0 auto; }
+  .tag { font-size: 12px; letter-spacing: .12em; color: var(--mute); text-transform: uppercase; }
+  h1 { margin: 4px 0 8px; font-size: 28px; font-weight: 700; }
+  .blurb { color: var(--mute); margin-bottom: 20px; max-width: 52ch; line-height: 1.55; }
+  .stage {
+    display: grid; grid-template-columns: 1.4fr .55fr; gap: 22px; align-items: start;
+  }
+  .desk {
+    background: var(--paper);
+    border-radius: 18px;
+    min-height: 640px;
+    display: grid;
+    grid-template-columns: 72px 1fr;
+    overflow: hidden;
+    box-shadow: 0 24px 60px rgba(40,30,10,.18);
+  }
+  .spines {
+    background: #1e2e28;
+    display: flex; flex-direction: column; gap: 6px; padding: 12px 8px;
+  }
+  .spine {
+    writing-mode: vertical-rl; text-orientation: mixed;
+    flex: 1; border-radius: 8px 0 0 8px; color: #f5efe6;
+    display: flex; align-items: center; justify-content: center;
+    font-size: 13px; letter-spacing: .18em; cursor: default;
+  }
+  .spine.on { box-shadow: inset -3px 0 0 #f2c14e; }
+  .s1 { background: var(--spine1); }
+  .s2 { background: var(--spine2); }
+  .s3 { background: var(--spine3); }
+  .s4 { background: #5a4a6b; }
+  .main { padding: 22px 24px 28px; }
+  .topbar { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
+  .path {
+    font-size: 12px; color: var(--mute);
+    border: 1px solid var(--line); background: #fff; border-radius: 999px;
+    padding: 6px 12px; max-width: 360px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  }
+  .gear { border: 0; background: transparent; color: var(--mute); font-size: 18px; cursor: pointer; }
+  .search {
+    margin-top: 16px; display: flex; gap: 8px;
+  }
+  .search input {
+    flex: 1; border: 1px solid var(--line); border-radius: 12px;
+    padding: 12px 14px; font: inherit; background: #fff;
+  }
+  .search button {
+    border: 0; background: var(--shelf); color: #fff; border-radius: 12px; padding: 0 16px; font: inherit;
+  }
+  .filters { display: flex; gap: 8px; margin-top: 10px; flex-wrap: wrap; }
+  .chip {
+    font-size: 12px; padding: 5px 10px; border-radius: 999px;
+    background: #ebe2d4; color: var(--ink);
+  }
+  .chip.on { background: var(--shelf); color: #fff; }
+  .list { margin-top: 18px; display: flex; flex-direction: column; gap: 10px; }
+  .row {
+    display: grid; grid-template-columns: 6px 1fr auto; gap: 12px;
+    background: var(--card); border: 1px solid var(--line); border-radius: 12px;
+    padding: 12px 14px; align-items: center;
+  }
+  .bar { width: 6px; height: 100%; min-height: 42px; border-radius: 4px; }
+  .pdf { background: #b54a3c; }
+  .doc { background: #2f5f9e; }
+  .xls { background: #2f6b45; }
+  .name { font-weight: 700; font-size: 15px; }
+  .meta { font-size: 12px; color: var(--mute); margin-top: 3px; }
+  .tags { margin-top: 6px; display: flex; gap: 6px; flex-wrap: wrap; }
+  .t { font-size: 11px; background: #e5f0ea; color: var(--shelf); padding: 2px 8px; border-radius: 999px; }
+  .right { text-align: right; font-size: 12px; color: var(--mute); }
+  .star { color: #8a4b1f; }
+  .phone {
+    background: #111; border-radius: 28px; padding: 12px; box-shadow: 0 20px 50px rgba(0,0,0,.25);
+  }
+  .phone-in {
+    background: var(--paper); border-radius: 20px; min-height: 560px; padding: 18px 14px;
+  }
+  .ph-title { font-size: 22px; font-weight: 700; }
+  .ph-sub { font-size: 12px; color: var(--mute); margin: 4px 0 12px; }
+  .ph-search {
+    width: 100%; border: 1px solid var(--line); border-radius: 12px; padding: 10px 12px; background: #fff; font: inherit;
+  }
+  .ph-item {
+    margin-top: 10px; background: var(--card); border-radius: 12px; padding: 12px;
+    border-left: 5px solid #b54a3c;
+  }
+  .ph-item b { display: block; font-size: 14px; }
+  .ph-item span { font-size: 11px; color: var(--mute); }
+  .note { margin-top: 18px; color: #5c5348; font-size: 13px; line-height: 1.6; }
+</style>
+</head>
+<body>
+  <div class="board">
+    <div class="tag">Direction A</div>
+    <h1>书脊档案</h1>
+    <p class="blurb">项目像书架上的书脊竖立在左侧；主区是当前项目的资料。设置收成一行路径胶囊。签名物件：彩色书脊 + 文件类型色条。</p>
+    <div class="stage">
+      <div class="desk">
+        <aside class="spines">
+          <div class="spine s1 on">地质院</div>
+          <div class="spine s2">单孔工具</div>
+          <div class="spine s3">报销</div>
+          <div class="spine s4">未分类</div>
+        </aside>
+        <section class="main">
+          <div class="topbar">
+            <div class="path">C:\Users\PC\Nutstore\工作归档</div>
+            <button class="gear" title="设置">⚙</button>
+          </div>
+          <div class="search">
+            <input value="合同" />
+            <button>检索</button>
+          </div>
+          <div class="filters">
+            <span class="chip on">全部</span>
+            <span class="chip">收藏</span>
+            <span class="chip">PDF</span>
+            <span class="chip">本周</span>
+          </div>
+          <div class="list">
+            <div class="row">
+              <div class="bar pdf"></div>
+              <div>
+                <div class="name">2026-03_勘察合同.pdf <span class="star">★</span></div>
+                <div class="meta">地质院 / 2026 · 248 KB · 今天</div>
+                <div class="tags"><span class="t">合同</span><span class="t">重要</span></div>
+              </div>
+              <div class="right">打开</div>
+            </div>
+            <div class="row">
+              <div class="bar doc"></div>
+              <div>
+                <div class="name">会议纪要_0312.docx</div>
+                <div class="meta">地质院 / 2026 · 64 KB · 昨天</div>
+                <div class="tags"><span class="t">纪要</span></div>
+              </div>
+              <div class="right">打开</div>
+            </div>
+            <div class="row">
+              <div class="bar xls"></div>
+              <div>
+                <div class="name">钻孔清单.xlsx</div>
+                <div class="meta">地质院 / 2026 · 1.1 MB · 本周</div>
+              </div>
+              <div class="right">打开</div>
+            </div>
+          </div>
+        </section>
+      </div>
+      <div>
+        <div class="phone">
+          <div class="phone-in">
+            <div class="ph-title">地质院</div>
+            <div class="ph-sub">书脊轻扫切换项目</div>
+            <input class="ph-search" placeholder="搜索本项目…" />
+            <div class="ph-item"><b>2026-03_勘察合同.pdf ★</b><span>今天 · 合同 · 重要</span></div>
+            <div class="ph-item" style="border-color:#2f5f9e"><b>会议纪要_0312.docx</b><span>昨天 · 纪要</span></div>
+            <div class="ph-item" style="border-color:#2f6b45"><b>钻孔清单.xlsx</b><span>本周</span></div>
+          </div>
+        </div>
+        <p class="note">适合项目不多、常按项目翻找的人。PC/手机同一「书脊」逻辑。</p>
+      </div>
+    </div>
+  </div>
+</body>
+</html>
