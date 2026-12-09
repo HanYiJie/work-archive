@@ -11,8 +11,8 @@ android {
         applicationId = "com.local.workarchive"
         minSdk = 26
         targetSdk = 34
-        versionCode = 10
-        versionName = "0.9.1-path-fix"
+        versionCode = 11
+        versionName = "0.9.2"
     }
 
     buildTypes {
