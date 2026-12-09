@@ -11,7 +11,7 @@
 
 | 文件 | 说明 |
 |------|------|
-| `工作归档-android-0.9.0.apk` | Android 安装包（测点清单 UI） |
+| `工作归档-android-0.9.1.apk` | Android 安装包（测点清单 UI） |
 | `工作归档-windows-0.8.0.zip` | Windows 端（解压后双击 `启动.bat`） |
 
 > Android 为 debug 签名，需允许「未知来源」。Windows 需本机已装 **Python 3.10+**。
@@ -48,7 +48,7 @@ cd apps\windows
 
 ### 安装
 
-安装 `release/工作归档-android-0.9.0.apk`。
+安装 `release/工作归档-android-0.9.1.apk`。
 
 ### 两种连接（登录成功后表单会自动收起）
 
@@ -107,3 +107,4 @@ gradle assembleDebug
 ## 流量说明
 
 坚果云免费版约有上传/下载月限额。本 App 手机端按需下载单文件，比整库同步省流量；大视频请勿放进归档根目录。
+

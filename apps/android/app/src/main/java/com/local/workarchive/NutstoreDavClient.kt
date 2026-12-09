@@ -154,7 +154,7 @@ object NutstoreDavClient {
     /** 只列某一层（含文件夹），不下整库。prefix 为空＝归档根。 */
     fun listChildren(creds: Creds, prefix: String = ""): List<ChildItem> {
         val base = archiveBaseUrl(creds)
-        val rel = prefix.trim().trim('/').replace('\\', '/')
+        val rel = sanitizeRelPrefix(prefix, creds.archiveRel)
         val dirUrl = if (rel.isEmpty()) base
         else base.trimEnd('/') + "/" + encodePath(rel) + "/"
         val items = propfind(creds, dirUrl, depth = "1")
@@ -177,6 +177,27 @@ object NutstoreDavClient {
             )
         }
         return out.sortedWith(compareBy<ChildItem> { !it.isFolder }.thenBy { it.name.lowercase() })
+    }
+
+    /** 去掉误拼进去的 dav/、归档根前缀，避免路径翻倍。 */
+    private fun sanitizeRelPrefix(prefix: String, archiveRel: String): String {
+        var r = prefix.trim().trim('/').replace('\\', '/')
+        if (r.isEmpty()) return ""
+        // 若传入的是完整 URL，只留归档内相对段
+        if (r.contains("://") || r.contains("dav.jianguoyun.com")) {
+            val abs = if (r.startsWith("http")) r else "https://$r"
+            return relativeToArchive(archiveBaseUrl(Creds("", "", archiveRel)), abs) ?: ""
+        }
+        while (r.startsWith("dav/", ignoreCase = true)) {
+            r = r.substring(4)
+        }
+        val root = normalizeArchiveRel(archiveRel)
+        if (root.isNotEmpty()) {
+            while (r.equals(root, ignoreCase = true) || r.startsWith("$root/", ignoreCase = true)) {
+                r = r.substring(root.length).trimStart('/')
+            }
+        }
+        return r.trim('/')
     }
 
     /** 递归列出归档下所有文件（搜索用；跳过隐藏目录）。 */
@@ -292,7 +313,8 @@ object NutstoreDavClient {
 
     fun downloadToFile(creds: Creds, relPath: String, dest: File): File {
         val base = archiveBaseUrl(creds)
-        val url = base.trimEnd('/') + "/" + encodePath(relPath.trimStart('/'))
+        val clean = sanitizeRelPrefix(relPath, creds.archiveRel)
+        val url = base.trimEnd('/') + "/" + encodePath(clean.trimStart('/'))
         val req = Request.Builder()
             .url(url)
             .header("Authorization", basicAuth(creds))
@@ -357,7 +379,7 @@ object NutstoreDavClient {
             if (resp.code !in 200..299 && resp.code != 207) {
                 throw IllegalStateException("坚果云错误 ${resp.code} ${text.take(160)}")
             }
-            return parseMultistatus(text)
+            return parseMultistatus(text, collectionUrl = url)
         }
     }
 
@@ -369,7 +391,7 @@ object NutstoreDavClient {
         return "Basic $token"
     }
 
-    private fun parseMultistatus(xml: String): List<DavEntry> {
+    private fun parseMultistatus(xml: String, collectionUrl: String): List<DavEntry> {
         val parser = Xml.newPullParser()
         parser.setFeature(XmlPullParser.FEATURE_PROCESS_NAMESPACES, false)
         parser.setInput(xml.reader())
@@ -387,10 +409,11 @@ object NutstoreDavClient {
 
         fun flush() {
             if (href.isNotEmpty()) {
+                val abs = absolutizeHref(href, collectionUrl)
                 out += DavEntry(
-                    href = absolutizeHref(href),
-                    name = displayName.ifBlank { hrefFileName(href) },
-                    isDir = isDir || href.endsWith("/"),
+                    href = abs,
+                    name = displayName.ifBlank { hrefFileName(abs) },
+                    isDir = isDir || href.endsWith("/") || abs.endsWith("/"),
                     size = length,
                     mtime = mtime,
                 )
@@ -454,29 +477,56 @@ object NutstoreDavClient {
         return java.net.URLDecoder.decode(last, Charsets.UTF_8.name())
     }
 
-    private fun absolutizeHref(href: String): String {
-        if (href.startsWith("http://") || href.startsWith("https://")) return href
-        return if (href.startsWith("/")) "https://dav.jianguoyun.com$href"
-        else DAV_ROOT.trimEnd('/') + "/" + href.trimStart('/')
+    /**
+     * 相对 href 必须相对「当前集合 URL」解析，不能一律拼到 /dav/，
+     * 否则会变成 /dav/…/dav/… 路径翻倍。
+     */
+    private fun absolutizeHref(href: String, collectionUrl: String): String {
+        val h = href.trim()
+        if (h.startsWith("http://") || h.startsWith("https://")) return h
+        if (h.startsWith("/")) return "https://dav.jianguoyun.com$h"
+        val base = ensureTrailingSlash(collectionUrl)
+        return base + h.trimStart('/')
     }
 
     private fun ensureTrailingSlash(url: String): String =
         if (url.endsWith("/")) url else "$url/"
 
     private fun samePath(a: String, b: String): Boolean {
-        fun norm(s: String) = s.trimEnd('/').lowercase()
+        fun norm(s: String) = decodePathSegments(pathOnly(s)).trimEnd('/').lowercase()
         return norm(a) == norm(b)
     }
 
-    private fun relativeToArchive(archiveBase: String, fileHref: String): String? {
-        val basePath = pathOnly(archiveBase).trimEnd('/')
-        val filePath = pathOnly(fileHref).trimEnd('/')
-        if (!filePath.startsWith(basePath, ignoreCase = true)) return null
-        val relEnc = filePath.removePrefix(basePath).trimStart('/')
-        if (relEnc.isEmpty()) return null
-        return relEnc.split('/').joinToString("/") {
-            java.net.URLDecoder.decode(it, Charsets.UTF_8.name())
+    private fun decodePathSegments(path: String): String =
+        path.split('/').joinToString("/") { seg ->
+            if (seg.isEmpty()) ""
+            else runCatching {
+                java.net.URLDecoder.decode(seg.replace("+", "%2B"), Charsets.UTF_8.name())
+            }.getOrDefault(seg)
         }
+
+    private fun relativeToArchive(archiveBase: String, fileHref: String): String? {
+        val basePath = decodePathSegments(pathOnly(archiveBase)).trimEnd('/')
+        val filePath = decodePathSegments(pathOnly(fileHref)).trimEnd('/')
+        if (basePath.isEmpty()) return null
+        if (!filePath.startsWith(basePath, ignoreCase = true)) return null
+        var rel = filePath.substring(basePath.length).trimStart('/')
+        if (rel.isEmpty()) return null
+        // 再清一次误带的归档前缀 / dav/
+        val root = decodePathSegments(pathOnly(archiveBase))
+            .trim('/')
+            .removePrefix("dav/")
+            .trim('/')
+        while (rel.startsWith("dav/", ignoreCase = true)) {
+            rel = rel.substring(4)
+        }
+        if (root.isNotEmpty()) {
+            while (rel.equals(root, ignoreCase = true) || rel.startsWith("$root/", ignoreCase = true)) {
+                rel = rel.substring(root.length).trimStart('/')
+            }
+        }
+        if (rel.isEmpty()) return null
+        return rel
     }
 
     private fun pathOnly(url: String): String {
