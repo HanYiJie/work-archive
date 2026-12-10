@@ -257,7 +257,7 @@ object NutstoreDavClient {
         if (jsonHrefs.isEmpty()) return emptyMap()
 
         val out = ConcurrentHashMap<String, MetaRecord>()
-        val pool = Executors.newFixedThreadPool(6.coerceAtMost(jsonHrefs.size))
+        val pool = Executors.newFixedThreadPool(12.coerceAtMost(jsonHrefs.size.coerceAtLeast(1)))
         try {
             val futures = jsonHrefs.map { href ->
                 pool.submit {
@@ -268,7 +268,7 @@ object NutstoreDavClient {
                     }
                 }
             }
-            futures.forEach { runCatching { it.get(60, TimeUnit.SECONDS) } }
+            futures.forEach { runCatching { it.get(45, TimeUnit.SECONDS) } }
         } finally {
             pool.shutdownNow()
         }

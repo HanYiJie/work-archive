@@ -127,6 +127,14 @@ class MainActivity : AppCompatActivity() {
         binding.btnConnect.setOnClickListener { connectAndRefresh() }
         binding.btnScanLan.setOnClickListener { scanLan() }
         binding.btnQuickRefresh.setOnClickListener { loadFolder(forceRemote = true) }
+        binding.btnQuickRefresh.setOnLongClickListener {
+            if (connectMode == "cloud" && connected) {
+                reloadCloudMeta(showToast = true)
+                true
+            } else {
+                false
+            }
+        }
         binding.btnToggleSetup.setOnClickListener { toggleSetup() }
         binding.btnUp.setOnClickListener { goUp() }
         binding.rowConnected.setOnClickListener { /* 保留点击空白不展开 */ }
@@ -332,34 +340,90 @@ class MainActivity : AppCompatActivity() {
         binding.txtStatus.text = "正在登录坚果云并查找「工作归档」…"
         lifecycleScope.launch {
             try {
-                val (resolved, children, meta) = withContext(Dispatchers.IO) {
+                val (resolved, children, cachedMeta, cacheAt) = withContext(Dispatchers.IO) {
                     val path = NutstoreDavClient.resolveArchiveRel(creds)
                     val fixed = creds.copy(archiveRel = path)
                     val kids = NutstoreDavClient.listChildren(fixed, "")
-                    val m = NutstoreDavClient.loadMetaIndex(fixed)
-                    Triple(path, kids, m)
+                    val snap = CloudMetaCache.load(this@MainActivity, fixed.user, path)
+                    Quadruple(path, kids, snap?.items.orEmpty(), snap?.at ?: 0L)
                 }
                 // 写回探测到的真实路径
                 val pathLabel = resolved.ifBlank { "（坚果云根）" }
                 prefs.edit().putString("nutstore_root", resolved).apply()
                 binding.edtRoot.setText(if (resolved.isEmpty()) "" else resolved)
-                cloudMeta = meta
+                cloudMeta = cachedMeta
                 cloudSearchFiles = emptyList()
                 rootProjects = children.filter { it.isFolder }.map { it.name }.sorted()
                 spineAdapter.submit(rootProjects, activeProject)
-                val tagHint = if (meta.isEmpty()) "无标签库" else "标签 ${meta.size}"
+                val tagHint = when {
+                    cachedMeta.isEmpty() -> "标签加载中"
+                    CloudMetaCache.isFresh(cacheAt) -> "标签 ${cachedMeta.size}"
+                    else -> "标签缓存 ${cachedMeta.size}"
+                }
                 markConnected("坚果云 · $pathLabel · $tagHint · 只读")
                 applyFolderChildren(children)
                 Toast.makeText(
                     this@MainActivity,
-                    if (meta.isEmpty()) "已登录（路径 $pathLabel）" else "已登录，同步 ${meta.size} 条标签",
+                    if (cachedMeta.isEmpty()) "已登录（路径 $pathLabel），正在同步标签…"
+                    else "已登录，先用本地标签缓存",
                     Toast.LENGTH_SHORT,
                 ).show()
+                // 后台拉最新 meta；过期或空缓存时必拉，新鲜缓存也轻量刷新
+                reloadCloudMeta(showToast = false)
             } catch (e: Exception) {
                 connected = false
                 applySetupVisibility()
                 binding.txtStatus.text = "连接失败：${e.message}"
                 Toast.makeText(this@MainActivity, e.message ?: "连接失败", Toast.LENGTH_LONG).show()
+            }
+        }
+    }
+
+    private data class Quadruple<A, B, C, D>(val first: A, val second: B, val third: C, val fourth: D)
+
+    /** 全量拉取云端标签索引并落盘；短按刷新不走这里。 */
+    private fun reloadCloudMeta(showToast: Boolean) {
+        if (connectMode != "cloud" || !connected) return
+        val creds = nutstoreCreds()
+        if (showToast) binding.txtStatus.text = "正在同步云端标签…"
+        lifecycleScope.launch {
+            try {
+                val meta = withContext(Dispatchers.IO) {
+                    val m = NutstoreDavClient.loadMetaIndex(creds)
+                    CloudMetaCache.save(this@MainActivity, creds.user, creds.archiveRel, m)
+                    m
+                }
+                cloudMeta = meta
+                cloudSearchFiles = emptyList()
+                // 用新标签重绘当前夹
+                if (folderEntries.isNotEmpty()) {
+                    folderEntries = folderEntries.map { e ->
+                        val m = meta[e.path]
+                        e.copy(
+                            tags = m?.tags.orEmpty(),
+                            note = m?.note.orEmpty(),
+                            favorite = e.path in localFavs() || m?.favorite == true,
+                        )
+                    }
+                    applyFilterFast()
+                }
+                val pathLabel = creds.archiveRel.ifBlank { "（坚果云根）" }
+                binding.txtStatus.text = "坚果云 · $pathLabel · 标签 ${meta.size} · 只读"
+                if (showToast) {
+                    Toast.makeText(
+                        this@MainActivity,
+                        "标签已同步 ${meta.size} 条",
+                        Toast.LENGTH_SHORT,
+                    ).show()
+                }
+            } catch (e: Exception) {
+                if (showToast) {
+                    Toast.makeText(
+                        this@MainActivity,
+                        e.message ?: "同步标签失败",
+                        Toast.LENGTH_LONG,
+                    ).show()
+                }
             }
         }
     }
@@ -410,22 +474,27 @@ class MainActivity : AppCompatActivity() {
             return
         }
         val creds = nutstoreCreds()
-        binding.txtStatus.text = "加载文件夹…"
+        binding.txtStatus.text = if (forceRemote) "刷新当前夹…" else "加载文件夹…"
         lifecycleScope.launch {
             try {
-                val (children, meta) = withContext(Dispatchers.IO) {
-                    val kids = NutstoreDavClient.listChildren(creds, folderPrefix)
-                    val m = if (forceRemote || cloudMeta.isEmpty()) {
-                        NutstoreDavClient.loadMetaIndex(creds)
-                    } else cloudMeta
-                    kids to m
+                // 短按刷新只重拉当前夹目录；标签用内存/本地缓存，不全量下 meta
+                val children = withContext(Dispatchers.IO) {
+                    NutstoreDavClient.listChildren(creds, folderPrefix)
                 }
-                cloudMeta = meta
+                if (cloudMeta.isEmpty()) {
+                    val snap = withContext(Dispatchers.IO) {
+                        CloudMetaCache.load(this@MainActivity, creds.user, creds.archiveRel)
+                    }
+                    if (snap != null) cloudMeta = snap.items
+                }
                 if (folderPrefix.isEmpty()) {
                     rootProjects = children.filter { it.isFolder }.map { it.name }.sorted()
                     spineAdapter.submit(rootProjects, activeProject)
                 }
                 applyFolderChildren(children)
+                if (cloudMeta.isEmpty()) {
+                    reloadCloudMeta(showToast = false)
+                }
             } catch (e: Exception) {
                 binding.txtStatus.text = "加载失败：${e.message}"
                 Toast.makeText(this@MainActivity, e.message ?: "加载失败", Toast.LENGTH_LONG).show()

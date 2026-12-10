@@ -1,4 +1,4 @@
-const $ = (id) => document.getElementById(id);
+﻿const $ = (id) => document.getElementById(id);
 
 let allEntries = [];
 let allFolders = []; // 磁盘上的文件夹路径（含空夹）
@@ -87,13 +87,12 @@ function createTagEditor({ chipsId, draftId, hiddenId }) {
   });
 
   draftEl?.addEventListener("keydown", (ev) => {
+    if (ev.isComposing || ev.keyCode === 229) return;
     if (ev.key === "Enter" || ev.key === "," || ev.key === "，" || ev.key === ";" || ev.key === "；") {
       ev.preventDefault();
       commitDraft();
-    } else if (ev.key === "Backspace" && !draftEl.value && tags.length) {
-      tags.pop();
-      render();
     }
+    // 退格/删除键只编辑正在输入的文字，不删已有标签；删标签请点芯片上的 ×
   });
 
   draftEl?.addEventListener("blur", () => commitDraft());
@@ -230,7 +229,7 @@ async function saveRoot() {
   const archive_root = $("rootInput").value.trim();
   await api("/api/config", { method: "POST", body: JSON.stringify({ archive_root }) });
   await loadConfig();
-  await reloadIndex(true);
+  await reloadIndex(false);
   $("setupBox").classList.add("hidden");
   setStatus("根目录已保存");
 }
@@ -240,7 +239,7 @@ async function browseRoot() {
   const data = await api("/api/pick_folder", { method: "POST", body: "{}" });
   $("rootInput").value = data.archive_root || "";
   await loadConfig();
-  await reloadIndex(true);
+  await reloadIndex(false);
   $("setupBox").classList.add("hidden");
   setStatus("根目录已更新");
 }
@@ -835,7 +834,7 @@ async function submitMove(ev) {
     importUnder = dest;
     expandedFolders.add(dest);
     expandedFolders.add(target);
-    await reloadIndex(true);
+    await reloadIndex(false);
   } finally {
     $("btnMoveSave").disabled = false;
   }
@@ -871,7 +870,7 @@ async function submitRename(ev) {
       }
       $("importProject").value = activeProject || "";
       setStatus(`项目已改名：${prefix} → ${name}`);
-      await reloadIndex(true);
+      await reloadIndex(false);
       return;
     }
     const data = await api("/api/folder/rename", {
@@ -892,7 +891,7 @@ async function submitRename(ev) {
     }
     expandedFolders.delete(prefix);
     expandedFolders.add(target);
-    await reloadIndex(true);
+    await reloadIndex(false);
   } finally {
     $("btnRenameSave").disabled = false;
   }
@@ -1011,7 +1010,7 @@ async function submitFolderTags(ev) {
         : `已保存；生效「${eff || "无"}」，同步文件 ${sf}、子文件夹 ${sd}`,
     );
     folderTagKey = "";
-    await reloadIndex(true);
+    await reloadIndex(false);
   } finally {
     $("btnFolderTagSave").disabled = false;
   }
@@ -1093,7 +1092,7 @@ async function createMkdir(ev) {
         ? `已建「${name}」。可点「导入」往里放资料。`
         : `已新建文件夹：${name}`,
     );
-    await reloadIndex(true);
+    await reloadIndex(false);
     syncImportPanelTitle();
   } finally {
     $("btnMkdirCreate").disabled = false;
@@ -1108,7 +1107,7 @@ async function handleFileAct(act, path) {
     const entry = allEntries.find((e) => e.path === path);
     const makeFav = !(entry && entry.favorite);
     await api("/api/meta", { method: "POST", body: JSON.stringify({ path, favorite: makeFav }) });
-    await reloadIndex(true);
+    await reloadIndex(false);
   } else if (act === "edit") {
     ensureTagEditors();
     editingPath = path;
@@ -1125,7 +1124,7 @@ async function handleFileAct(act, path) {
     if (!confirm(`确定删除「${name}」？\n文件将从归档目录移除（坚果云也会同步删除）。`)) return;
     await api("/api/delete", { method: "POST", body: JSON.stringify({ path }) });
     setStatus(`已删除：${name}`);
-    await reloadIndex(true);
+    await reloadIndex(false);
   }
 }
 
@@ -1199,7 +1198,7 @@ async function submitFolderArchive(ev) {
         : `整夹已归档：${data.count || 0} 个文件 → ${data.target || project}`,
     );
     folderArchiveKey = "";
-    await reloadIndex(true);
+    await reloadIndex(false);
   } finally {
     $("btnFolderArchive").disabled = false;
   }
@@ -1220,7 +1219,7 @@ async function deleteFolder(key, title, count) {
   });
   const errN = (data.errors || []).length;
   setStatus(errN ? `已删除 ${data.count || 0}，失败 ${errN}` : `已删除文件夹「${title}」（${data.count || 0} 个文件）`);
-  await reloadIndex(true);
+  await reloadIndex(false);
 }
 
 async function promoteFolder(key, title) {
@@ -1243,7 +1242,7 @@ async function promoteFolder(key, title) {
       : `已升为项目「${title}」→ ${data.target || title}（${data.count || 0} 个文件）`,
   );
   activeProject = title;
-  await reloadIndex(true);
+  await reloadIndex(false);
 }
 
 async function openOrganize() {
@@ -1300,7 +1299,7 @@ async function applyOrganize() {
         ? `整理完成：移动/标签 ${(data.moved || []).length}/${(data.tagged || []).length}，失败 ${errN}`
         : `整理完成：移动 ${(data.moved || []).length}，补标签 ${(data.tagged || []).length}`,
     );
-    await reloadIndex(true);
+    await reloadIndex(false);
   } finally {
     $("btnOrgApply").disabled = false;
   }
@@ -1322,7 +1321,7 @@ async function saveMeta(ev) {
     }),
   });
   $("editDlg").close();
-  await reloadIndex(true);
+  await reloadIndex(false);
 }
 
 const BROWSER_UPLOAD_LIMIT = 80;
@@ -1347,13 +1346,13 @@ function showDeclSuggestDialog(suggestions) {
   pendingDeclSuggestions = list;
   const box = $("declSuggestList");
   $("declSuggestDesc").textContent =
-    `在「导入模版文件」下检出 ${list.length} 个文件前 5 行含磁偏角。确认后才会添加标签，跳过则不改。`;
+    `在「导入模版文件」下检出 ${list.length} 个文件前 5 行含偏角/磁偏角。确认后才会添加「磁偏角」标签，跳过则不改。`;
   box.innerHTML = list
     .map((s) => {
       const decl =
         s.decl != null && String(s.decl).trim() !== ""
-          ? `磁偏角值：${escapeHtml(String(s.decl))}`
-          : "含「磁偏角」字段";
+          ? `偏角值：${escapeHtml(String(s.decl))}`
+          : "含「偏角/磁偏角」字段";
       const note = s.note ? ` · ${escapeHtml(s.note)}` : "";
       return `<div class="org-row"><b>${escapeHtml(s.name || s.path)}</b><span class="meta">${decl}${note}</span><div class="meta">${escapeHtml(s.path)}</div></div>`;
     })
@@ -1379,7 +1378,7 @@ async function applyDeclSuggestions() {
     pendingDeclSuggestions = [];
     $("declSuggestDlg").close();
     setStatus(`已为 ${data.count || 0} 个文件添加「磁偏角」标签`);
-    await reloadIndex(true);
+    await reloadIndex(false);
   } catch (err) {
     setStatus(err.message || String(err));
   } finally {
@@ -1512,7 +1511,7 @@ async function doImport() {
     );
     importUnder = "";
     updateNewFolderBtn();
-    await reloadIndex(true);
+    await reloadIndex(false);
     const uniq = [];
     const seen = new Set();
     for (const s of suggestions) {
@@ -1627,7 +1626,7 @@ async function connectDefault() {
   await loadConfig();
   if (rootReady) {
     $("setupBox").classList.add("hidden");
-    await reloadIndex(true);
+    await reloadIndex(false);
     setStatus(`已连接：${data.archive_root || ""}`);
   } else {
     setStatus(data.error || "连接失败");
@@ -1895,5 +1894,5 @@ $("importYear").value = String(new Date().getFullYear());
 bindDropZone();
 
 loadConfig()
-  .then(() => (rootReady ? reloadIndex(true) : Promise.resolve()))
+  .then(() => (rootReady ? reloadIndex(false) : Promise.resolve()))
   .catch((e) => setStatus(e.message));

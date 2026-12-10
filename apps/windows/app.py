@@ -446,11 +446,7 @@ def api_entries():
     sort = (request.args.get("sort") or "mtime").strip()
     force = request.args.get("force") == "1"
     if force:
-        # 强制刷新时把母夹标签补写进文件 meta（便于手机云端读到）
-        try:
-            store.backfill_inherited_file_tags()
-        except Exception:
-            pass
+        # 只失效缓存并重扫；标签补写留在导入/移夹/打标签等写路径
         invalidate_scan_cache()
     all_entries = scan_entries(store, force=force)
     entries = all_entries
@@ -475,8 +471,13 @@ def api_entries():
     folders = store.list_folders()
     if project:
         folders = [f for f in folders if f == project or f.startswith(project + "/")]
-    folder_tags = store.folder_tags_map(folders, inherited=True)
-    folder_tags_own = store.folder_tags_map(folders, inherited=False)
+    own_cache, inh_cache = store._tag_caches()
+    folder_tags = store.folder_tags_map(
+        folders, inherited=True, own_cache=own_cache, inh_cache=inh_cache
+    )
+    folder_tags_own = store.folder_tags_map(
+        folders, inherited=False, own_cache=own_cache, inh_cache=inh_cache
+    )
     tags = sorted({t for e in all_entries for t in e.tags} | {t for ts in folder_tags.values() for t in ts})
     return jsonify({
         "ok": True,
@@ -590,7 +591,7 @@ def api_meta():
 
 @app.post("/api/scan/declination")
 def api_scan_declination():
-    """扫描「导入模版文件」下文件前5行是否含磁偏角，仅推荐、不写入。"""
+    """扫描「导入模版文件」下文件前5行是否含偏角/磁偏角，仅推荐、不写入。"""
     store, err = store_or_error()
     if err:
         return err
@@ -976,7 +977,7 @@ def api_import():
                         suggestions = []
                     msg = f"完成，共导入 {len(imported)} 个文件"
                     if suggestions:
-                        msg += f"；发现 {len(suggestions)} 个含磁偏角，待你确认是否打标签"
+                        msg += f"；发现 {len(suggestions)} 个含偏角/磁偏角，待你确认是否打标签"
                     _set_job(
                         job_id,
                         status="done",

@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">工作归档</string>
-    <string name="hint_long_press_cloud">点文件夹进入；点文件才下载。长按文件＝本机收藏。</string>
+    <string name="hint_long_press_cloud">点文件夹进入；点文件才下载。短按刷新＝当前夹；长按刷新＝同步全部标签。长按文件＝本机收藏。</string>
     <string name="hint_long_press_lan">点文件夹进入；点文件从电脑下载。长按＝本机收藏。</string>
     <string name="search_hint">检索：文件名 / 路径 / 标签 / 备注</string>
     <string name="empty_cloud">此文件夹是空的，或路径不对。</string>
@@ -14,5 +14,6 @@
     <string name="btn_connect_lan">连接电脑</string>
     <string name="btn_scan_lan">扫描同 WiFi</string>
     <string name="btn_refresh">刷新</string>
+    <string name="hint_refresh_meta">短按刷新当前夹；长按同步全部云端标签</string>
     <string name="readonly_badge">只读</string>
 </resources>

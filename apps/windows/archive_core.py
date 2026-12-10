@@ -15,6 +15,8 @@ SKIP_DIR_NAMES = {".archive", ".jianguoyun", ".trash", "@eaDir", ".DS_Store"}
 FOLDER_KEEP = ".keep"  # 空文件夹占位，不出现在文件列表
 TEMPLATE_FOLDER_NAME = "导入模版文件"  # 其下导入的文件会扫描磁偏角并推荐标签
 DECLINATION_TAG = "磁偏角"
+# 文件里「偏角」「磁偏角」都视为磁偏角（打标签仍用 DECLINATION_TAG）
+DECLINATION_LABEL_RE = re.compile(r"(?:磁)?偏角")
 DECLINATION_SCAN_ROWS = 5  # 只看文件前 N 行
 DOC_EXTS = {
     ".pdf", ".doc", ".docx", ".xls", ".xlsx", ".ppt", ".pptx",
@@ -363,8 +365,65 @@ class ArchiveStore:
             year = parts[1]
         return project, year
 
+    def _tag_caches(self) -> tuple[dict[str, list[str]], dict[str, list[str]]]:
+        """一次扫描/回填内复用：own_cache / inherited_cache。"""
+        return {}, {}
+
+    def _own_folder_tags_cached(self, prefix: str, own_cache: dict[str, list[str]]) -> list[str]:
+        pref = str(prefix).replace("\\", "/").strip("/")
+        if not pref:
+            return []
+        hit = own_cache.get(pref)
+        if hit is not None:
+            return hit
+        tags = [str(t).strip() for t in self.load_meta(pref).tags if str(t).strip()]
+        own_cache[pref] = tags
+        return tags
+
+    def _inherited_tags_cached(
+        self,
+        rel: str,
+        own_cache: dict[str, list[str]],
+        inh_cache: dict[str, list[str]],
+    ) -> list[str]:
+        """母夹标签；按路径前缀递推缓存，避免每个文件重复读上级 meta。"""
+        rel = str(rel).replace("\\", "/").strip("/")
+        parts = [p for p in rel.split("/") if p]
+        # 文件：继承 = 所有上级夹 own；夹自身不计入 inherited
+        # 对前缀 pref=a/b，inherited(a/b) = own(a)∪… 不含 own(a/b)
+        key = "/".join(parts[:-1]) if parts else ""
+        # 若 rel 是文件夹路径用于 effective，caller 传 rel 为夹路径时 ancestors 不含自身
+        # 统一：inherited(rel) 看 ancestor_prefixes(rel)
+        cache_key = rel
+        hit = inh_cache.get(cache_key)
+        if hit is not None:
+            return hit
+        ancestors = self.ancestor_prefixes(rel)
+        if not ancestors:
+            inh_cache[cache_key] = []
+            return []
+        parent = ancestors[-1]
+        parent_inh = self._inherited_tags_cached(parent, own_cache, inh_cache)
+        tags = self.merge_tag_lists(parent_inh, self._own_folder_tags_cached(parent, own_cache))
+        inh_cache[cache_key] = tags
+        return tags
+
+    def _effective_tags_cached(
+        self,
+        rel: str,
+        own: list[str] | None,
+        own_cache: dict[str, list[str]],
+        inh_cache: dict[str, list[str]],
+    ) -> list[str]:
+        own_tags = list(own) if own is not None else self._own_folder_tags_cached(rel, own_cache)
+        return self.merge_tag_lists(
+            self._inherited_tags_cached(rel, own_cache, inh_cache),
+            own_tags,
+        )
+
     def scan(self) -> list[Entry]:
         self.ensure_layout()
+        own_cache, inh_cache = self._tag_caches()
         out: list[Entry] = []
         for p in self.iter_files():
             try:
@@ -377,7 +436,7 @@ class ArchiveStore:
             meta = self.load_meta(rel)
             project, year = self.parse_project_year(rel)
             # 文件标签 = 自身 ∪ 各级母夹（如 西井/西三盘区 下文件带上「西井」）
-            tags = self.effective_tags(rel, own=list(meta.tags))
+            tags = self._effective_tags_cached(rel, list(meta.tags), own_cache, inh_cache)
             out.append(
                 Entry(
                     path=rel,
@@ -570,14 +629,80 @@ class ArchiveStore:
         self._cleanup_empty_parents(parent)
 
     def entries_under(self, prefix: str) -> list[Entry]:
-        """列出某相对目录前缀下的全部文件（含该前缀本身若是文件）。"""
+        """列出某相对目录前缀下的全部文件（含该前缀本身若是文件）。
+
+        只扫该前缀子树，避免为局部操作全库 scan。
+        """
         prefix = prefix.replace("\\", "/").strip("/")
         if not prefix:
             return []
-        out = []
-        for e in self.scan():
-            if e.path == prefix or e.path.startswith(prefix + "/"):
-                out.append(e)
+        try:
+            base = self.absolute(prefix)
+        except ValueError:
+            return []
+        if base.is_file():
+            try:
+                st = base.stat()
+            except OSError:
+                return []
+            meta = self.load_meta(prefix)
+            project, year = self.parse_project_year(prefix)
+            own_cache, inh_cache = self._tag_caches()
+            return [
+                Entry(
+                    path=prefix,
+                    name=base.name,
+                    project=project,
+                    year=year,
+                    size=st.st_size,
+                    mtime=st.st_mtime,
+                    ext=base.suffix.lower(),
+                    tags=self._effective_tags_cached(prefix, list(meta.tags), own_cache, inh_cache),
+                    note=meta.note,
+                    favorite=meta.favorite,
+                )
+            ]
+        if not base.is_dir():
+            return []
+        own_cache, inh_cache = self._tag_caches()
+        out: list[Entry] = []
+        for dirpath, dirnames, filenames in os.walk(base):
+            dirnames[:] = [
+                d for d in dirnames if d not in SKIP_DIR_NAMES and not d.startswith(".")
+            ]
+            root = Path(dirpath)
+            for name in filenames:
+                if name.startswith(".") or name == FOLDER_KEEP:
+                    continue
+                p = root / name
+                if not (p.suffix.lower() in DOC_EXTS or p.suffix):
+                    continue
+                try:
+                    st = p.stat()
+                    rel = self.rel_of(p)
+                except (OSError, ValueError):
+                    continue
+                if rel.startswith(".archive/"):
+                    continue
+                meta = self.load_meta(rel)
+                project, year = self.parse_project_year(rel)
+                out.append(
+                    Entry(
+                        path=rel,
+                        name=p.name,
+                        project=project,
+                        year=year,
+                        size=st.st_size,
+                        mtime=st.st_mtime,
+                        ext=p.suffix.lower(),
+                        tags=self._effective_tags_cached(
+                            rel, list(meta.tags), own_cache, inh_cache
+                        ),
+                        note=meta.note,
+                        favorite=meta.favorite,
+                    )
+                )
+        out.sort(key=lambda e: e.mtime, reverse=True)
         return out
 
     def _cleanup_empty_parents(self, start: Path) -> None:
@@ -599,6 +724,51 @@ class ArchiveStore:
             old_p.unlink()
         old_meta.path = new_rel.replace("\\", "/")
         self.save_meta(old_meta)
+
+    def _migrate_prefix_metas(self, src_prefix: str, target_root: str) -> int:
+        """整夹移动/改名后：把仍挂在旧前缀上的 meta（多为文件夹）迁到新路径并合并标签。
+
+        文件 meta 一般已由 _move_meta 处理；这里补迁夹级标签，避免「自己的标签」落成孤儿。
+        """
+        src_prefix = src_prefix.replace("\\", "/").strip("/")
+        target_root = target_root.replace("\\", "/").strip("/")
+        if not src_prefix or not target_root or src_prefix == target_root:
+            return 0
+        if not self.meta_dir.exists():
+            return 0
+        migrated = 0
+        for p in list(self.meta_dir.glob("*.json")):
+            try:
+                data = json.loads(p.read_text(encoding="utf-8"))
+            except Exception:
+                continue
+            old_path = str(data.get("path") or "").replace("\\", "/").strip("/")
+            if not old_path:
+                continue
+            if old_path != src_prefix and not old_path.startswith(src_prefix + "/"):
+                continue
+            under = old_path[len(src_prefix) :].lstrip("/")
+            new_path = f"{target_root}/{under}" if under else target_root
+            if new_path == old_path:
+                continue
+            old_tags = [str(t).strip() for t in (data.get("tags") or []) if str(t).strip()]
+            old_note = str(data.get("note") or "")
+            old_fav = bool(data.get("favorite"))
+            try:
+                p.unlink(missing_ok=True)
+            except Exception:
+                pass
+            # 新路径若已有 meta（文件已迁过），合并标签，不覆盖备注/收藏除非旧的有值
+            cur = self.load_meta(new_path)
+            cur.path = new_path
+            cur.tags = self.merge_tag_lists(list(cur.tags), old_tags)
+            if old_note and not cur.note:
+                cur.note = old_note
+            if old_fav:
+                cur.favorite = True
+            self.save_meta(cur)
+            migrated += 1
+        return migrated
 
     def move_to_rel(self, old_rel: str, new_rel: str) -> str:
         """把单个文件挪到指定相对路径，保留 meta。"""
@@ -667,6 +837,11 @@ class ArchiveStore:
                 keep = dest_dir / FOLDER_KEEP
                 if not keep.exists():
                     keep.write_text("", encoding="utf-8")
+                self._migrate_prefix_metas(src_prefix, target_root)
+                try:
+                    self.backfill_inherited_file_tags(target_root)
+                except Exception:
+                    pass
                 return {
                     "moved": [{"from": src_prefix, "to": target_root}],
                     "count": 1,
@@ -706,6 +881,13 @@ class ArchiveStore:
                     except Exception:
                         pass
                 self._cleanup_empty_parents(src_dir.parent if not src_dir.exists() else src_dir)
+        except Exception:
+            pass
+
+        # 夹级 meta 不会随文件 _move_meta 走，必须单独迁，否则「夹自己的标签」会丢
+        self._migrate_prefix_metas(src_prefix, target_root)
+        try:
+            self.backfill_inherited_file_tags(target_root)
         except Exception:
             pass
 
@@ -751,6 +933,11 @@ class ArchiveStore:
             keep = dest_dir / FOLDER_KEEP
             if not keep.exists():
                 keep.write_text("", encoding="utf-8")
+            self._migrate_prefix_metas(prefix, target_root)
+            try:
+                self.backfill_inherited_file_tags(target_root)
+            except Exception:
+                pass
             return {
                 "renamed": [{"from": prefix, "to": target_root}],
                 "count": 1,
@@ -786,6 +973,12 @@ class ArchiveStore:
                     except Exception:
                         pass
                 self._cleanup_empty_parents(src_dir.parent if not src_dir.exists() else src_dir)
+        except Exception:
+            pass
+
+        self._migrate_prefix_metas(prefix, target_root)
+        try:
+            self.backfill_inherited_file_tags(target_root)
         except Exception:
             pass
 
@@ -856,6 +1049,11 @@ class ArchiveStore:
         target_prefix = f"{project}/{year}"
         if len(parts) >= 3 and project != parts[2]:
             target_prefix = f"{project}/{year}/{parts[2]}"
+        self._migrate_prefix_metas(prefix, target_prefix)
+        try:
+            self.backfill_inherited_file_tags(target_prefix)
+        except Exception:
+            pass
         return {
             "moved": moved,
             "count": len(moved),
@@ -943,18 +1141,26 @@ class ArchiveStore:
         prefixes: list[str] | None = None,
         *,
         inherited: bool = False,
+        own_cache: dict[str, list[str]] | None = None,
+        inh_cache: dict[str, list[str]] | None = None,
     ) -> dict[str, list[str]]:
         """读取若干文件夹上的标签（有标签的才返回）。
         inherited=True 时合并母夹标签，用于界面展示。
         """
+        if own_cache is None or inh_cache is None:
+            own_cache, inh_cache = self._tag_caches()
         out: dict[str, list[str]] = {}
         paths = prefixes if prefixes is not None else self.list_folders()
         for pref in paths:
             pref = str(pref).replace("\\", "/").strip("/")
             if not pref:
                 continue
-            own = self.own_folder_tags(pref)
-            tags = self.effective_tags(pref, own=own) if inherited else own
+            own = self._own_folder_tags_cached(pref, own_cache)
+            tags = (
+                self._effective_tags_cached(pref, own, own_cache, inh_cache)
+                if inherited
+                else own
+            )
             if tags:
                 out[pref] = list(tags)
         return out
@@ -1037,18 +1243,20 @@ class ArchiveStore:
         synced_files = 0
         synced_folders = 0
         errors: list[str] = []
+        own_cache, inh_cache = self._tag_caches()
 
         for pref in self.list_folders():
             if prefix and pref != prefix and not pref.startswith(prefix + "/"):
                 continue
             try:
-                own = self.own_folder_tags(pref)
-                merged = self.effective_tags(pref, own=own)
+                own = self._own_folder_tags_cached(pref, own_cache)
+                merged = self._effective_tags_cached(pref, own, own_cache, inh_cache)
                 if merged != own:
                     m = self.load_meta(pref)
                     m.path = pref
                     m.tags = merged
                     self.save_meta(m)
+                    own_cache[pref] = list(merged)
                     synced_folders += 1
             except Exception as exc:
                 errors.append(f"{pref}: {exc}")
@@ -1058,7 +1266,9 @@ class ArchiveStore:
             try:
                 fm = self.load_meta(e.path)
                 before = list(fm.tags)
-                merged = self.effective_tags(e.path, own=list(fm.tags))
+                merged = self._effective_tags_cached(
+                    e.path, list(fm.tags), own_cache, inh_cache
+                )
                 if merged != before:
                     fm.tags = merged
                     self.save_meta(fm)
@@ -1099,8 +1309,23 @@ class ArchiveStore:
             s = chr(65 + r) + s
         return s
 
+    @staticmethod
+    def _has_declination_label(text: object) -> bool:
+        """「偏角」或「磁偏角」都算。"""
+        s = str(text or "")
+        return bool(DECLINATION_LABEL_RE.search(s))
+
+    @staticmethod
+    def _declination_label_in(text: object) -> str:
+        s = str(text or "")
+        if "磁偏角" in s:
+            return "磁偏角"
+        if "偏角" in s:
+            return "偏角"
+        return DECLINATION_TAG
+
     def detect_declination(self, path: Path) -> dict | None:
-        """若文件前 DECLINATION_SCAN_ROWS 行出现「磁偏角」，返回 {decl, note}；否则 None。"""
+        """若文件前 DECLINATION_SCAN_ROWS 行出现「偏角/磁偏角」，返回 {decl, note}；否则 None。"""
         if not path.is_file():
             return None
         suf = path.suffix.lower()
@@ -1117,14 +1342,15 @@ class ArchiveStore:
                 found = None
                 for ri, row in enumerate(rows):
                     for ci, cell in enumerate(row):
-                        if DECLINATION_TAG in str(cell):
-                            found = (ri, ci)
+                        if self._has_declination_label(cell):
+                            found = (ri, ci, cell)
                             break
                     if found:
                         break
                 if not found:
                     return None
-                ri, ci = found
+                ri, ci, cell = found
+                label = self._declination_label_in(cell)
                 if ri == 0:
                     vals = []
                     for r in rows[1:]:
@@ -1133,13 +1359,13 @@ class ArchiveStore:
                     uniq = list(dict.fromkeys(vals))
                     return {
                         "decl": uniq[0] if len(uniq) == 1 else (";".join(uniq[:6]) if uniq else None),
-                        "note": f"前{max_row}行含列「磁偏角」",
+                        "note": f"前{max_row}行含列「{label}」",
                     }
                 row = rows[ri]
                 for k in range(ci + 1, min(ci + 6, len(row))):
                     if re.match(r"^[-+]?\d+(\.\d+)?$", str(row[k]).strip()):
-                        return {"decl": str(row[k]).strip(), "note": f"行{ri + 1}"}
-                return {"decl": None, "note": f"行{ri + 1}含「磁偏角」"}
+                        return {"decl": str(row[k]).strip(), "note": f"行{ri + 1}「{label}」"}
+                return {"decl": None, "note": f"行{ri + 1}含「{label}」"}
 
             if suf in {".xlsx", ".xlsm"}:
                 import zipfile
@@ -1177,14 +1403,15 @@ class ArchiveStore:
                                 val = vm.group(1) if vm else ""
                             grid[(row, col)] = val
                         for (row, col), val in grid.items():
-                            if DECLINATION_TAG not in str(val):
+                            if not self._has_declination_label(val):
                                 continue
+                            label = self._declination_label_in(val)
                             for d in range(1, 8):
                                 v = grid.get((row, self._col_shift(col, d)), "")
                                 if re.match(r"^[-+]?\d+(\.\d+)?$", str(v).strip()):
                                     return {
                                         "decl": str(v).strip(),
-                                        "note": f"前{max_row}行 {col}{row}",
+                                        "note": f"前{max_row}行 {col}{row}「{label}」",
                                     }
                             vals = []
                             for r in range(row + 1, max_row + 1):
@@ -1195,32 +1422,33 @@ class ArchiveStore:
                                 uniq = list(dict.fromkeys(vals))
                                 return {
                                     "decl": ";".join(uniq[:6]),
-                                    "note": f"前{max_row}行 列{col}",
+                                    "note": f"前{max_row}行 列{col}「{label}」",
                                 }
                             return {
                                 "decl": None,
-                                "note": f"前{max_row}行见{col}{row}",
+                                "note": f"前{max_row}行见{col}{row}「{label}」",
                             }
                 return None
 
             if suf in {".txt", ".tsv", ".dat", ".log", ".md"}:
                 text = self._decode_bytes(path.read_bytes()[:200_000])
                 for i, line in enumerate(text.splitlines()[:max_row]):
-                    if DECLINATION_TAG not in line:
+                    if not self._has_declination_label(line):
                         continue
+                    label = self._declination_label_in(line)
                     m = re.search(
-                        rf"{re.escape(DECLINATION_TAG)}\s*[：:=]?\s*([-+]?\d+(?:\.\d+)?)",
+                        r"(?:磁)?偏角\s*[：:=]?\s*([-+]?\d+(?:\.\d+)?)",
                         line,
                     )
                     if m:
-                        return {"decl": m.group(1), "note": f"行{i + 1}"}
-                    return {"decl": None, "note": f"行{i + 1}"}
+                        return {"decl": m.group(1), "note": f"行{i + 1}「{label}」"}
+                    return {"decl": None, "note": f"行{i + 1}「{label}」"}
         except Exception:
             return None
         return None
 
     def suggest_declination_tags(self, rels: list[str]) -> list[dict]:
-        """「导入模版文件」下、前5行含磁偏角、且尚未打该标签的文件 → 推荐列表（不写入）。"""
+        """「导入模版文件」下、前5行含偏角/磁偏角、且尚未打该标签的文件 → 推荐列表（不写入）。"""
         out: list[dict] = []
         seen: set[str] = set()
         for raw in rels or []:
